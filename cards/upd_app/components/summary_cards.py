@@ -68,8 +68,10 @@ def metric_card(title, value, subtitle=None, accent=False):
 
 def build_upd_summary_cards(df: pd.DataFrame):
     # Данные по обычной себестоимости
-    price = pd.to_numeric(df["upd_price_vatless"], errors="coerce").dropna()
-    qty = pd.to_numeric(df["upd_qty"], errors="coerce").fillna(0)
+    # в штуках: упаковка (коробка) × «Шт. в упак.»
+    pack = pd.to_numeric(df["pack_qty"], errors="coerce").fillna(1).clip(lower=1) if "pack_qty" in df else 1
+    price = (pd.to_numeric(df["upd_price_vatless"], errors="coerce") / pack).dropna()
+    qty = pd.to_numeric(df["upd_qty"], errors="coerce").fillna(0) * pack
     amount_vatadd = pd.to_numeric(df["upd_amount_vatadd"], errors="coerce").fillna(0)
     amount_vatless = pd.to_numeric(df["upd_amount_vatless"], errors="coerce").fillna(0)
     
@@ -87,7 +89,7 @@ def build_upd_summary_cards(df: pd.DataFrame):
         max_price = price.max()
 
     # Данные по управленческой себестоимости
-    man_cost = pd.to_numeric(df["man_cost_per_unit"], errors="coerce").dropna()
+    man_cost = (pd.to_numeric(df["man_cost_per_unit"], errors="coerce") / pack).dropna()
     
     if man_cost.empty:
         min_man_cost = avg_man_cost = median_man_cost = max_man_cost = 0

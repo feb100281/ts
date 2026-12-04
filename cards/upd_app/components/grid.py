@@ -119,6 +119,9 @@ import dash_ag_grid as dag
 
 
 def build_upd_grid(df):
+    pack = df['pack_qty'].fillna(1).clip(lower=1) if 'pack_qty' in df else 1
+    df['qty_pcs'] = df['upd_qty'] * pack
+    df['price_pcs'] = (df['upd_price_vatless'] / pack).round(2)
     # Рассчитаем дельты относительно управленческой себестоимости
     df['cost_delta_rub'] = (df['upd_price_vatless'] - df['man_cost_per_unit']).round(2)
     df['cost_delta_percent'] = (
@@ -216,6 +219,8 @@ def build_upd_grid(df):
                     "defaultStyle": {"backgroundColor": "transparent"},
                 },
             },
+            {"field": "qty_pcs", "headerName": "Кол-во, шт", "width": 110},
+            {"field": "price_pcs", "headerName": "Цена за шт без НДС", "width": 140},
             
             # Цена без НДС
             {
