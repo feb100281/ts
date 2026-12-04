@@ -89,14 +89,20 @@ WITH upd AS (
     FROM inventories.upd_income
 ),
 
+exact AS (
+    -- есть карточка с точно таким артикулом — берём только её (короткие артикулы не цепляют чужие карточки)
+    SELECT DISTINCT t.upd_sa_name
+    FROM upd t
+    JOIN inventories.wb_product p ON p.sa_name = trim(t.upd_sa_name)
+),
+
 matched AS (
     SELECT
         t.upd_sa_name,
         list(distinct p.sa_name ORDER BY p.sa_name) AS sa_names
     FROM upd t
     LEFT JOIN inventories.wb_product p
-        -- короткий артикул (меньше 9 знаков) — только точное совпадение, иначе цепляет чужие карточки
-        ON CASE WHEN length(trim(t.upd_sa_name)) < 9 THEN p.sa_name = trim(t.upd_sa_name)
+        ON CASE WHEN t.upd_sa_name IN (SELECT upd_sa_name FROM exact) THEN p.sa_name = trim(t.upd_sa_name)
                 ELSE starts_with(p.sa_name, t.prefix) OR starts_with(p.sa_name, '0' || t.prefix9) END
     GROUP BY t.upd_sa_name
 )
