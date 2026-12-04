@@ -1,6 +1,8 @@
 # gear/app/daily_sales/cogs_control/data.py
 """Продажи без себестоимости (cr = 0 при списании по FIFO) — по дням и по USK.
 
+Подставленная себестоимость — управленческая (adjusted_cogs_man).
+
 Источник — та же временная таблица base, что у вкладки «Данные»
 (inventories.inv_gl_final + флаги storage_flag). Суммы в base — в копейках.
 УПД по USK — inventories.upd_income / upd_documents, только строки с ценой.
@@ -23,7 +25,7 @@ SELECT
     COUNT(*) FILTER (WHERE t.storage_flag = 'Нет приходов') AS no_income,
     SUM(t.cr_rev) / 100.0 AS revenue,
     SUM(t.cr_rev) FILTER (WHERE t.cr = 0) / 100.0 AS no_cost_revenue,
-    SUM(t.adjusted_cogs) FILTER (WHERE t.cr = 0) / 100.0 AS subst_cogs
+    SUM(t.adjusted_cogs_man) FILTER (WHERE t.cr = 0) / 100.0 AS subst_cogs
 FROM base t
 WHERE t.cr_rev <> 0
   AND t.date_from::DATE BETWEEN ?::DATE AND ?::DATE
@@ -47,7 +49,7 @@ WITH s AS (
         MAX(t.date_from::DATE) FILTER (WHERE t.cr = 0) AS last_sale,
         COUNT(DISTINCT t.date_from::DATE) FILTER (WHERE t.cr = 0) AS days,
         SUM(t.cr_rev) FILTER (WHERE t.cr = 0) / 100.0 AS no_cost_revenue,
-        SUM(t.adjusted_cogs) FILTER (WHERE t.cr = 0) / 100.0 AS subst_cogs
+        SUM(t.adjusted_cogs_man) FILTER (WHERE t.cr = 0) / 100.0 AS subst_cogs
     FROM base t
     WHERE t.cr_rev <> 0
       AND t.date_from::DATE BETWEEN ?::DATE AND ?::DATE

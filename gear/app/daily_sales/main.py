@@ -56,7 +56,12 @@ from .commercial_review import (
     commercial_review_controls,
     register_commercial_review_callbacks,
 )
-from .cogs_control import COGS_TAB_VALUE, cogs_layout
+from .cogs_control import (
+    COGS_EXPORT_DOWNLOAD_ID,
+    COGS_TAB_VALUE,
+    cogs_layout,
+    register_cogs_callbacks,
+)
 from .supplies_cost import (
     SUPPLIES_EXPORT_DOWNLOAD_ID,
     SUPPLIES_TAB_VALUE,
@@ -319,6 +324,10 @@ class MainWindow:
 
                 dcc.Download(
                     id=SUPPLIES_EXPORT_DOWNLOAD_ID,
+                ),
+
+                dcc.Download(
+                    id=COGS_EXPORT_DOWNLOAD_ID,
                 ),
             ],
         )
@@ -663,6 +672,13 @@ class MainWindow:
         register_fbs_search_callback(app)
         from .column_picker import register_column_picker_callbacks
         register_column_picker_callbacks(app, "dates_grid")
+        register_cogs_callbacks(
+            app,
+            date_picker_id=FILTERS.date_picker_id,
+            cat_multy_id=FILTERS.cat_multy_id,
+            brand_multy_id=FILTERS.brand_multy_id,
+            gender_multy_id=FILTERS.gender_multy_id,
+        )
         register_supplies_callbacks(
             app,
             date_picker_id=FILTERS.date_picker_id,

@@ -10,7 +10,9 @@ from dash import html
 from ..fbs_orders.charts import INK_MUTED, INK_SECONDARY, STATUS_CRITICAL, STATUS_GOOD, STATUS_SERIOUS
 from ..fbs_orders.layout import HAIRLINE, SURFACE, _INT_FMT, _MONEY_FMT, _card, _section
 from ..supplies_cost.layout import _DATE_FMT, _PCT1_FMT, _PCT_STYLE, _col, _grid, _num, _stat
+from ..ui import excel_action_icon, loading_placeholder
 from .data import collect
+from .export import COGS_EXPORT_BTN_ID, COGS_EXPORT_LOADING_ID
 
 COGS_TAB_VALUE = "7"
 DEFAULT_DAYS = 30
@@ -34,7 +36,7 @@ DAY_COLUMNS = [
     _col("no_stock", "Не хватило приходов (есть прошлая с/с), шт", 210, _INT_FMT, aggregate="sum"),
     _col("no_income", "Нет с/с вообще, шт", 160, _INT_FMT, aggregate="sum"),
     _col("no_cost_revenue", "Выручка без с/с, ₽", 160, _MONEY_FMT, aggregate="sum"),
-    _col("subst_cogs", "Подставлено с/с, ₽", 160, _MONEY_FMT, aggregate="sum"),
+    _col("subst_cogs", "Подставлено упр. с/с, ₽", 160, _MONEY_FMT, aggregate="sum"),
 ]
 
 ART_COLUMNS = [
@@ -59,7 +61,7 @@ ART_COLUMNS = [
     _col("retail_qty", "УПД «Розница», шт", 140, _INT_FMT),
     _col("retail_last", "Последний УПД «Розница»", 170, _DATE_FMT),
     _col("no_cost_revenue", "Выручка без с/с, ₽", 150, _MONEY_FMT, aggregate="sum"),
-    _col("subst_cogs", "Подставлено с/с, ₽", 150, _MONEY_FMT, aggregate="sum"),
+    _col("subst_cogs", "Подставлено упр. с/с, ₽", 150, _MONEY_FMT, aggregate="sum"),
 ]
 
 REASON_COLUMNS = [
@@ -88,14 +90,23 @@ def cogs_layout(start=None, end=None, cat_list=None, brand_list=None, gender_lis
 
     head = html.Div(
         style={"padding": "12px 16px", "marginBottom": "16px", "backgroundColor": SURFACE,
-               "border": f"1px solid {HAIRLINE}", "borderRadius": "8px"},
-        children=[
+               "border": f"1px solid {HAIRLINE}", "borderRadius": "8px",
+               "display": "flex", "justifyContent": "space-between", "alignItems": "center",
+               "gap": "16px", "flexWrap": "wrap"},
+        children=[html.Div([
             dmc.Text(f"Продажи без себестоимости · {s:%d.%m.%Y} – {e:%d.%m.%Y}"
                      + ("" if period_selected else f" (последние {DEFAULT_DAYS} дней)"),
                      size="13px", fw=600),
             dmc.Text("«Без с/с» — при списании по FIFO на дату продажи себестоимость не нашлась. "
-                     "В финрезе такие продажи считаются по последней известной себестоимости "
-                     "или условной, если её нет", size="12px", c=INK_MUTED, mt=2),
+                     "В управленческом финрезе такие продажи считаются по последней известной "
+                     "управленческой себестоимости или по условной 620 ₽ за шт, если её нет",
+                     size="12px", c=INK_MUTED, mt=2),
+        ]),
+            dmc.Group(gap=8, children=[
+                excel_action_icon(button_id=COGS_EXPORT_BTN_ID,
+                                  tooltip="Скачать контроль себестоимости в Excel"),
+                loading_placeholder(component_id=COGS_EXPORT_LOADING_ID, color=STATUS_GOOD),
+            ]),
         ],
     )
     tiles = html.Div(
@@ -107,10 +118,10 @@ def cogs_layout(start=None, end=None, cat_list=None, brand_list=None, gender_lis
             _stat("Артикулов без с/с", _num(k["arts"]), "хотя бы одна продажа без с/с"),
             _stat("Не хватило приходов", _num(k["no_stock"]),
                   "есть прошлая с/с — подставлена она", accent=STATUS_SERIOUS),
-            _stat("Нет с/с вообще", _num(k["no_income"]), "подставлена условная с/с",
+            _stat("Нет с/с вообще", _num(k["no_income"]), "подставлена условная 620 ₽/шт",
                   accent=STATUS_CRITICAL if k["no_income"] else STATUS_GOOD),
             _stat("Выручка без с/с", _money(k["no_cost_revenue"]),
-                  f"подставлено с/с: {_money(k['subst_cogs'])}"),
+                  f"подставлено упр. с/с: {_money(k['subst_cogs'])}"),
         ],
     )
     if not k["no_cost"]:
