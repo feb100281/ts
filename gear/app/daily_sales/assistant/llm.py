@@ -17,7 +17,7 @@ from .tools import allowed, call_tool, tools_for
 log = logging.getLogger(__name__)
 
 API_URL = "https://api.anthropic.com/v1/messages"
-DEFAULT_MODEL = "claude-sonnet-4-5"
+DEFAULT_MODEL = "claude-sonnet-5-5"   # claude-sonnet-4-5 снята 30.11.2026
 MAX_TOOL_ROUNDS = 8
 MAX_TOKENS = 2000
 HTTP_TIMEOUT = 90
@@ -26,6 +26,7 @@ _cache_ttl = [CACHE_TTL]     # сбрасывается в "5m", если API н
 
 # $ за 1 млн токенов (вход, выход) — для оценки стоимости ответа
 PRICES = {
+    "claude-sonnet-5-5": (2.0, 10.0),
     "claude-sonnet-4-5": (3.0, 15.0),
     "claude-haiku-4-5": (1.0, 5.0),
 }
