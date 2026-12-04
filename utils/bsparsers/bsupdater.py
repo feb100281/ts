@@ -1,3 +1,4 @@
+from django.db.models import Q
 # Скрипты для апдейта выписок
 
 from django.conf import settings
@@ -103,9 +104,11 @@ def find_contracts(bs_id):
 
     -- 2. Подбираем договоры только для нужного bs_id
     WITH contract_patterns AS (
-        SELECT id AS contract_id, regex AS pattern
-        FROM contracts_contracts
-        WHERE regex IS NOT NULL AND regex <> ''
+        SELECT c.id AS contract_id, c.regex AS pattern
+        FROM contracts_contracts c
+        JOIN corporate_owners o ON o.id = c.owner_id
+        WHERE c.regex IS NOT NULL AND c.regex <> ''
+          AND coalesce(o.country, 'RU') = 'RU'          -- договоры зарубежных компаний к выпискам РФ не подбираются
     ),
     matched AS (
         SELECT DISTINCT ON (d.id)
@@ -154,7 +157,8 @@ def contracts_exceptions_cp(bs_id):
 
     total = 0
 
-    qs = ContractsRexex.objects.values("cp_id", "regex", "contract_id")
+    qs = ContractsRexex.objects.filter(Q(contract__owner__country="RU") | Q(contract__owner__country__isnull=True)
+                                       | Q(contract__owner__country="")).values("cp_id", "regex", "contract_id")
 
     with connection.cursor() as cursor:
         for row in qs:
@@ -242,6 +246,14 @@ def owner_id_to_null(bs_id,owner_tax_id):
 # Это основныя функция которая вызывается по кнопке migrate из админки и готовит df для записи в CfData
 # --------------------------
 
+def delete_cfdata(start_date,end_date,ba_id):
+    q = """
+    DELETE FROM public.treasury_cfdata
+    where date between %(start_date)s and %(end_date)s and ba_id = %(ba_id)s    
+    """
+    with connection.cursor() as cursor:
+        cursor.execute(q, {"start_date": start_date,"end_date":end_date,'ba_id':ba_id})
+
 
 def update_cf_data(filename:str, bs_id):
 
@@ -267,7 +279,8 @@ def update_cf_data(filename:str, bs_id):
             ba_id = ba.id
             owner_id = ba.corporate_id
             owner_inn = ba.corporate.inn  
-            
+    
+    delete_cfdata(start_date,end_date,ba_id)
 
     df['vat_rate'] = None
 
