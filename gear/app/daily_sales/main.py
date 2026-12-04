@@ -56,6 +56,7 @@ from .commercial_review import (
     commercial_review_controls,
     register_commercial_review_callbacks,
 )
+from .cogs_control import COGS_TAB_VALUE, cogs_layout
 from .supplies_cost import (
     SUPPLIES_EXPORT_DOWNLOAD_ID,
     SUPPLIES_TAB_VALUE,
@@ -168,6 +169,7 @@ class MainWindow:
                                 {"label": tab_label("solar:box-linear", "Остатки"), "value": "3"},
                                 {"label": tab_label("solar:delivery-linear", "Заказы FBS"), "value": FBS_TAB_VALUE},
                                 {"label": tab_label("solar:box-minimalistic-linear", "Поставки WB"), "value": SUPPLIES_TAB_VALUE},
+                                {"label": tab_label("solar:calculator-linear", "Себестоимость"), "value": COGS_TAB_VALUE},
                             ],
                             fullWidth=True,
                             radius=0,
@@ -382,6 +384,16 @@ class MainWindow:
 
             if tab_value == FBS_TAB_VALUE:
                 return fbs_orders_layout(
+                    start=start,
+                    end=end,
+                    cat_list=cat_list,
+                    brand_list=brand_list,
+                    gender_list=gender_list,
+                    period_selected=period_selected,
+                )
+
+            if tab_value == COGS_TAB_VALUE:
+                return cogs_layout(
                     start=start,
                     end=end,
                     cat_list=cat_list,
