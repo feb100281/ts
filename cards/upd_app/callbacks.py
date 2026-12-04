@@ -22,6 +22,8 @@ def man_cost_summary(filename, r):
              f"себестоимость {fmt(r['total_cost'])} ₽ к УПД без НДС {fmt(r['base'])} ₽"]
     if r["markup"] is not None:
         parts.append(f"наценка {r['markup'] * 100:+.1f}%")
+    if r.get("split"):
+        parts.append(f"разделено по каналам строк УПД: {r['split']:,}".replace(",", " "))
     if r.get("channels"):
         parts.append(f"канал из файла: {r['channels']:,} строк".replace(",", " "))
     if r["by_key"]:
