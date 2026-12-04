@@ -6,6 +6,7 @@ import base64
 
 from .data import (
     update_channel,
+    update_pack,
     update_size,
     get_grid_data,
 )
@@ -80,6 +81,9 @@ def register_callbacks(app):
                 continue
             if col == "channel":
                 update_channel(row_id, value)
+                rows.append(row)
+            elif col == "pack_qty":
+                update_pack(row_id, value)
                 rows.append(row)
             elif col == "chrt_id" and value not in (None, ""):
                 chrt_id = str(value).split("|")[0].strip()

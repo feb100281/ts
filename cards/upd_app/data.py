@@ -39,6 +39,7 @@ def get_grid_data(upd_id) -> pd.DataFrame:
                 available.available_sizes,
                 size_options.size_options,
                 t.upd_qty,
+                t.pack_qty,
                 t.upd_price_vatless,
                 t.upd_amount_vatadd,
                 -- Рассчитываем сумму без НДС
@@ -99,6 +100,17 @@ def update_channel(row_id, label):
     code = CHANNEL_CODES.get(label)
     if code:
         UPDData.objects.filter(pk=row_id).update(channel=code)
+
+
+def update_pack(row_id, value):
+    """Штук в упаковке: 1 единица УПД = N штук."""
+    from cards.models import UPDData
+    try:
+        n = int(float(value))
+    except (TypeError, ValueError):
+        return
+    if n >= 1:
+        UPDData.objects.filter(pk=row_id).update(pack_qty=n)
 
 
 def update_size(row_id, chrt_id):

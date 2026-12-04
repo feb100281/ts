@@ -383,6 +383,13 @@ class UPDData(models.Model):
         verbose_name='Количество',
     )
 
+    pack_qty = models.PositiveIntegerField(
+        default=1,
+        db_default=1,
+        verbose_name='Штук в упаковке',
+        help_text='1 единица УПД (коробка) = N штук на WB; количество × N, цена ÷ N',
+    )
+
     upd_price_vatless = models.DecimalField(
         max_digits=10,
         decimal_places=2,

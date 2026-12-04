@@ -95,8 +95,9 @@ matched AS (
         list(distinct p.sa_name ORDER BY p.sa_name) AS sa_names
     FROM upd t
     LEFT JOIN inventories.wb_product p
-        ON starts_with(p.sa_name, t.prefix)
-        OR starts_with(p.sa_name, '0' || t.prefix9)
+        -- короткий артикул (меньше 9 знаков) — только точное совпадение, иначе цепляет чужие карточки
+        ON CASE WHEN length(trim(t.upd_sa_name)) < 9 THEN p.sa_name = trim(t.upd_sa_name)
+                ELSE starts_with(p.sa_name, t.prefix) OR starts_with(p.sa_name, '0' || t.prefix9) END
     GROUP BY t.upd_sa_name
 )
 
@@ -766,7 +767,12 @@ class Command(BaseCommand):
 
                 con.execute("""
                     CREATE OR REPLACE TABLE inventories.upd_income
-                    AS SELECT * FROM income_lines_df
+                    AS SELECT * REPLACE (
+                        -- упаковка (коробка) -> штуки WB: количество × N, цены ÷ N
+                        upd_qty * coalesce(pack_qty, 1) AS upd_qty,
+                        upd_price_vatless / coalesce(pack_qty, 1) AS upd_price_vatless,
+                        man_cost_per_unit / coalesce(pack_qty, 1) AS man_cost_per_unit
+                    ) FROM income_lines_df
                 """)
                 
                 con.execute("""

@@ -202,6 +202,20 @@ def build_upd_grid(df):
             {"field": "available_sizes", "headerName": "Размеры WB", "width": 180},
             {"field": "size_options", "hide": True},
             {"field": "upd_qty", "headerName": "Кол-во", "width": 110},
+            {
+                "field": "pack_qty",
+                "headerName": "Шт. в упак.",
+                "width": 120,
+                "editable": True,
+                "cellEditor": "agNumberCellEditor",
+                "cellEditorParams": {"min": 1, "precision": 0},
+                "cellStyle": {
+                    "styleConditions": [
+                        {"condition": "params.value > 1", "style": {"backgroundColor": "#e8f5e9"}},
+                    ],
+                    "defaultStyle": {"backgroundColor": "transparent"},
+                },
+            },
             
             # Цена без НДС
             {

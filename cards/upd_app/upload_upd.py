@@ -17,12 +17,20 @@ def _old_marks(upd_id):
     """Ручная разметка прежних строк: карточка, размер, упр. себестоимость, канал — по артикулу и размеру."""
     marks = {}
     for r in (UPDData.objects.filter(upd_document_id=upd_id)
-              .values("upd_sa_name", "upd_size", "nm_id", "chrt_id", "man_cost_per_unit", "channel")):
+              .values("upd_sa_name", "upd_size", "nm_id", "chrt_id", "man_cost_per_unit", "channel", "pack_qty")):
         m = marks.setdefault(_key(r["upd_sa_name"], r["upd_size"]), {})
-        for f in ("nm_id", "chrt_id", "man_cost_per_unit", "channel"):
+        for f in ("nm_id", "chrt_id", "man_cost_per_unit", "channel", "pack_qty"):
             if m.get(f) is None and r[f] is not None:
                 m[f] = r[f]
     return marks
+
+
+def _packs():
+    """Штук в упаковке по артикулу — из последних УПД, где оно задано (больше 1)."""
+    out = {}
+    for sa, n in (UPDData.objects.filter(pack_qty__gt=1).order_by("id").values_list("upd_sa_name", "pack_qty")):
+        out[(sa or "").strip().upper()] = n
+    return out
 
 
 @transaction.atomic
@@ -35,6 +43,7 @@ def upload_data(
     upd_document = UpdDocument.objects.get(pk=upd_id)
     rows = read_file(file_bytes, filename)
     marks = _old_marks(upd_id)
+    packs = _packs()
 
     UPDData.objects.filter(upd_document_id=upd_id).delete()
 
@@ -62,6 +71,7 @@ def upload_data(
             chrt_id=old.get("chrt_id"),
             channel=r["channel"] if "channel" in r else old.get("channel"),
             shipped=r.get("shipped"),
+            pack_qty=old.get("pack_qty") or packs.get((r.get("upd_sa_name") or "").strip().upper(), 1),
         ))
 
     UPDData.objects.bulk_create(objs, batch_size=5000)
