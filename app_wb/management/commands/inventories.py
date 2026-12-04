@@ -101,8 +101,11 @@ matched AS (
         t.upd_sa_name,
         list(distinct p.sa_name ORDER BY p.sa_name) AS sa_names
     FROM upd t
+    -- подзапрос в условии LEFT JOIN DuckDB не поддерживает — присоединяем заранее
+    LEFT JOIN exact e
+        ON e.upd_sa_name = t.upd_sa_name
     LEFT JOIN inventories.wb_product p
-        ON CASE WHEN t.upd_sa_name IN (SELECT upd_sa_name FROM exact) THEN p.sa_name = trim(t.upd_sa_name)
+        ON CASE WHEN e.upd_sa_name IS NOT NULL THEN p.sa_name = trim(t.upd_sa_name)
                 ELSE starts_with(p.sa_name, t.prefix) OR starts_with(p.sa_name, '0' || t.prefix9) END
     GROUP BY t.upd_sa_name
 )
