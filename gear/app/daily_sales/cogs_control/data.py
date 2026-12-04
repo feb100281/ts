@@ -55,15 +55,24 @@ WITH s AS (
     GROUP BY 1
     HAVING COUNT(*) FILTER (WHERE t.cr = 0) > 0
 ),
+-- приходные УПД с ценой по USK, раздельно по каналу строки (своему или УПД по умолчанию)
 u AS (
     SELECT
-        TRY_CAST(ui.nm_id AS BIGINT) AS nm,
-        SUM(ui.upd_qty) FILTER (WHERE ui.upd_price_vatless > 0) AS upd_qty,
-        MIN(ud.date::DATE) FILTER (WHERE ui.upd_price_vatless > 0) AS upd_first,
-        MAX(ud.date::DATE) FILTER (WHERE ui.upd_price_vatless > 0) AS upd_last
-    FROM inventories.upd_income ui
-    LEFT JOIN inventories.upd_documents ud ON ud.id = ui.upd_document_id
-    WHERE ui.nm_id IS NOT NULL
+        TRY_CAST(l.nm_id AS BIGINT) AS nm,
+        SUM(l.upd_qty) FILTER (WHERE ch = 'wb') AS upd_qty,
+        SUM(l.upd_qty) FILTER (WHERE ch = 'retail') AS retail_qty,
+        SUM(l.upd_qty) FILTER (WHERE ch NOT IN ('wb', 'retail')) AS other_qty,
+        MIN(d.date) FILTER (WHERE ch = 'wb') AS upd_first,
+        MAX(d.date) FILTER (WHERE ch = 'wb') AS upd_last,
+        MAX(d.date) FILTER (WHERE ch = 'retail') AS retail_last
+    FROM (
+        SELECT l.*, COALESCE(l.channel, d.default_channel, 'wb') AS ch
+        FROM pg.public.upd_income_lines l
+        JOIN pg.public.cards_upddocument d ON d.id = l.upd_document_id
+        WHERE l.nm_id IS NOT NULL AND l.upd_price_vatless > 0
+    ) l
+    JOIN pg.public.cards_upddocument d ON d.id = l.upd_document_id
+    WHERE TRY_CAST(l.nm_id AS BIGINT) IN (SELECT nm FROM s)
     GROUP BY 1
 ),
 p AS (
@@ -89,7 +98,7 @@ unl AS (
     WHERE a.nm IN (SELECT nm FROM s)
     GROUP BY 1
 )
-SELECT s.*, p.sa, u.upd_qty, u.upd_first, u.upd_last,
+SELECT s.*, p.sa, u.upd_qty, u.retail_qty, u.other_qty, u.upd_first, u.upd_last, u.retail_last,
        COALESCE(unl.unl_lines, 0) AS unl_lines, unl.unl_qty, unl.unl_upd
 FROM s
 LEFT JOIN u ON u.nm = s.nm
@@ -102,6 +111,12 @@ ORDER BY s.no_cost DESC
 REASONS = {
     "unlinked": ("🟡 УПД есть, но строки не привязаны к карточке",
                  "В админке УПД: отметить указанные УПД → «Привязать карточки и размеры по артикулу»"),
+    "retail_only": ("🟣 Есть только УПД с каналом «Розница»",
+                    "Товар закупался под розницу, а продаётся на WB. Если он переведён на WB — "
+                    "поменять канал строк УПД на «ВБ» (в админке УПД)"),
+    "retail_left": ("🟣 Приходы «ВБ» закончились, есть УПД «Розница»",
+                    "Вероятно, на WB продаётся товар из розничных приходов. Если так — "
+                    "поменять канал этих строк УПД на «ВБ»"),
     "no_upd": ("🔴 Нет ни одного приходного УПД",
                "Завести УПД на этот товар или проверить, откуда он пришёл"),
     "late": ("🟠 УПД датирован позже продажи",
@@ -115,10 +130,16 @@ REASONS = {
 def _reason_key(r) -> str:
     if r.unl_lines:
         return "unlinked"
-    if pd.isna(r.upd_qty) or not r.upd_qty:
+    wb = 0 if pd.isna(r.upd_qty) else r.upd_qty
+    retail = 0 if pd.isna(r.retail_qty) else r.retail_qty
+    if not wb and retail:
+        return "retail_only"
+    if not wb:
         return "no_upd"
     if pd.notna(r.upd_first) and pd.notna(r.last_sale) and r.upd_first > r.last_sale:
         return "late"
+    if retail:
+        return "retail_left"
     return "used_up"
 
 

@@ -20,6 +20,8 @@ _REASON_STYLE = {"styleConditions": [
      "style": {"color": "#A33A3A", "fontWeight": "600"}},
     {"condition": "params.value && params.value.startsWith('🟠')",
      "style": {"color": "#B35309", "fontWeight": "600"}},
+    {"condition": "params.value && params.value.startsWith('🟣')",
+     "style": {"color": "#6B3FA0", "fontWeight": "600"}},
     {"condition": "params.value && params.value.startsWith('🟡')",
      "style": {"color": "#8A6D00", "fontWeight": "600"}},
 ]}
@@ -51,9 +53,11 @@ ART_COLUMNS = [
     _col("days", "Дней с продажами без с/с", 140, _INT_FMT),
     _col("first_sale", "Первая продажа без с/с", 150, _DATE_FMT),
     _col("last_sale", "Последняя продажа без с/с", 160, _DATE_FMT),
-    _col("upd_first", "Первый УПД", 120, _DATE_FMT),
-    _col("upd_last", "Последний УПД", 130, _DATE_FMT),
-    _col("upd_qty", "По привязанным УПД с ценой, шт", 160, _INT_FMT),
+    _col("upd_qty", "УПД «ВБ», шт", 120, _INT_FMT),
+    _col("upd_first", "Первый УПД «ВБ»", 140, _DATE_FMT),
+    _col("upd_last", "Последний УПД «ВБ»", 150, _DATE_FMT),
+    _col("retail_qty", "УПД «Розница», шт", 140, _INT_FMT),
+    _col("retail_last", "Последний УПД «Розница»", 170, _DATE_FMT),
     _col("no_cost_revenue", "Выручка без с/с, ₽", 150, _MONEY_FMT, aggregate="sum"),
     _col("subst_cogs", "Подставлено с/с, ₽", 150, _MONEY_FMT, aggregate="sum"),
 ]
