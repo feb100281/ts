@@ -20,6 +20,8 @@ _REASON_STYLE = {"styleConditions": [
      "style": {"color": "#A33A3A", "fontWeight": "600"}},
     {"condition": "params.value && params.value.startsWith('🟠')",
      "style": {"color": "#B35309", "fontWeight": "600"}},
+    {"condition": "params.value && params.value.startsWith('🟡')",
+     "style": {"color": "#8A6D00", "fontWeight": "600"}},
 ]}
 
 DAY_COLUMNS = [
@@ -40,6 +42,9 @@ ART_COLUMNS = [
     _col("category", "Категория", 150),
     _col("title", "Наименование", 220),
     _col("reason", "Причина", 300, style=_REASON_STYLE),
+    _col("action", "Что сделать", 360),
+    _col("unl_upd", "УПД с непривязанными строками", 200),
+    _col("unl_qty", "Не привязано, шт", 130, _INT_FMT),
     _col("sold", "Продано, шт", 115, _INT_FMT, aggregate="sum"),
     _col("no_cost", "Без с/с, шт", 115, _INT_FMT, aggregate="sum"),
     _col("no_cost_pct", "Без с/с, %", 110, _PCT1_FMT, style=_PCT_STYLE),
@@ -48,15 +53,17 @@ ART_COLUMNS = [
     _col("last_sale", "Последняя продажа без с/с", 160, _DATE_FMT),
     _col("upd_first", "Первый УПД", 120, _DATE_FMT),
     _col("upd_last", "Последний УПД", 130, _DATE_FMT),
-    _col("upd_qty", "По УПД с ценой, шт", 140, _INT_FMT),
+    _col("upd_qty", "По привязанным УПД с ценой, шт", 160, _INT_FMT),
     _col("no_cost_revenue", "Выручка без с/с, ₽", 150, _MONEY_FMT, aggregate="sum"),
     _col("subst_cogs", "Подставлено с/с, ₽", 150, _MONEY_FMT, aggregate="sum"),
 ]
 
 REASON_COLUMNS = [
-    _col("reason", "Причина", 420, pinned="left"),
-    _col("arts", "Артикулов", 120, _INT_FMT, aggregate="sum"),
-    _col("units", "Без с/с, шт", 120, _INT_FMT, aggregate="sum"),
+    _col("reason", "Причина", 340, pinned="left", style=_REASON_STYLE),
+    _col("action", "Что сделать", 480),
+    _col("arts", "Артикулов", 110, _INT_FMT, aggregate="sum"),
+    _col("units", "Без с/с, шт", 110, _INT_FMT, aggregate="sum"),
+    _col("no_cost_revenue", "Выручка без с/с, ₽", 150, _MONEY_FMT, aggregate="sum"),
 ]
 
 
@@ -107,9 +114,9 @@ def cogs_layout(start=None, end=None, cat_list=None, brand_list=None, gender_lis
                                                      size="13px", c=INK_SECONDARY), "20px")])
     return html.Div([
         head, tiles,
-        _section("По причинам", "Что исправлять: нет УПД, УПД заведён позже продажи "
-                                "или УПД есть, но по FIFO не хватило количества",
-                 _grid(data["reasons"], REASON_COLUMNS, "cogs-reasons", height="200px",
+        _section("По причинам", "Почему не нашлась себестоимость и что с этим делать. "
+                                "Причина определяется по артикулу целиком",
+                 _grid(data["reasons"], REASON_COLUMNS, "cogs-reasons", height="240px",
                        totals_field="reason")),
         _section("По дням продаж", "Сколько продаж каждого дня ушло без себестоимости",
                  _grid(data["days"], DAY_COLUMNS, "cogs-days", height="380px", totals_field="d")),

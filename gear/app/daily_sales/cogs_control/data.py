@@ -69,25 +69,57 @@ u AS (
 p AS (
     SELECT card_id AS nm, ANY_VALUE(COALESCE(sa_name, '')) AS sa
     FROM inventories.wb_product GROUP BY 1
+),
+-- все артикулы продавца, входящие в USK (карточка + её варианты)
+sa_of AS (
+    SELECT DISTINCT TRY_CAST(usk AS BIGINT) AS nm, UPPER(TRIM(sa_name)) AS sa
+    FROM inventories.usk WHERE sa_name IS NOT NULL
+    UNION
+    SELECT card_id, UPPER(TRIM(sa_name)) FROM inventories.wb_product WHERE sa_name IS NOT NULL
+),
+-- строки УПД с этими артикулами, не привязанные к карточке (живые данные)
+unl AS (
+    SELECT a.nm,
+           COUNT(*) AS unl_lines,
+           SUM(l.upd_qty) AS unl_qty,
+           STRING_AGG(DISTINCT d.number, ', ') AS unl_upd
+    FROM sa_of a
+    JOIN pg.public.upd_income_lines l ON UPPER(TRIM(l.upd_sa_name)) = a.sa AND l.nm_id IS NULL
+    JOIN pg.public.cards_upddocument d ON d.id = l.upd_document_id
+    WHERE a.nm IN (SELECT nm FROM s)
+    GROUP BY 1
 )
-SELECT s.*, p.sa, u.upd_qty, u.upd_first, u.upd_last
+SELECT s.*, p.sa, u.upd_qty, u.upd_first, u.upd_last,
+       COALESCE(unl.unl_lines, 0) AS unl_lines, unl.unl_qty, unl.unl_upd
 FROM s
 LEFT JOIN u ON u.nm = s.nm
 LEFT JOIN p ON p.nm = s.nm
+LEFT JOIN unl ON unl.nm = s.nm
 ORDER BY s.no_cost DESC
 """
 
-REASON_NO_UPD = "🔴 Нет приходных УПД"
-REASON_LATE = "🟠 УПД позже продажи"
-REASON_QTY = "⚠️ УПД есть раньше продажи — не хватило по FIFO или списания не пересчитаны"
+# причина → что сделать
+REASONS = {
+    "unlinked": ("🟡 УПД есть, но строки не привязаны к карточке",
+                 "В админке УПД: отметить указанные УПД → «Привязать карточки и размеры по артикулу»"),
+    "no_upd": ("🔴 Нет ни одного приходного УПД",
+               "Завести УПД на этот товар или проверить, откуда он пришёл"),
+    "late": ("🟠 УПД датирован позже продажи",
+             "Проверить дату УПД; после пересчёта списаний себестоимость подтянется"),
+    "used_up": ("⚠️ Приходы по УПД закончились",
+                "Количество по всем УПД уже списано на прошлые продажи — нужен новый УПД "
+                "(или это старые остатки / возвраты)"),
+}
 
 
-def _reason(r) -> str:
+def _reason_key(r) -> str:
+    if r.unl_lines:
+        return "unlinked"
     if pd.isna(r.upd_qty) or not r.upd_qty:
-        return REASON_NO_UPD
+        return "no_upd"
     if pd.notna(r.upd_first) and pd.notna(r.last_sale) and r.upd_first > r.last_sale:
-        return REASON_LATE
-    return REASON_QTY
+        return "late"
+    return "used_up"
 
 
 def collect(start, end, cat_list=None, brand_list=None, gender_list=None) -> dict:
@@ -107,9 +139,16 @@ def collect(start, end, cat_list=None, brand_list=None, gender_list=None) -> dic
         days["no_cost_pct"] = 100.0 * days["no_cost"] / days["sold"]
     if not arts.empty:
         arts["no_cost_pct"] = 100.0 * arts["no_cost"] / arts["sold"]
-        arts["reason"] = [_reason(r) for r in arts.itertuples(index=False)]
-    reasons = (arts.groupby("reason").agg(arts=("nm", "count"), units=("no_cost", "sum"))
-               .reset_index() if not arts.empty else pd.DataFrame())
+        keys = [_reason_key(r) for r in arts.itertuples(index=False)]
+        arts["reason"] = [REASONS[k][0] for k in keys]
+        arts["action"] = [REASONS[k][1] for k in keys]
+    if arts.empty:
+        reasons = pd.DataFrame()
+    else:
+        reasons = (arts.groupby(["reason", "action"])
+                   .agg(arts=("nm", "count"), units=("no_cost", "sum"),
+                        no_cost_revenue=("no_cost_revenue", "sum"))
+                   .reset_index().sort_values("units", ascending=False))
     kpi = {
         "sold": int(days["sold"].sum()) if not days.empty else 0,
         "no_cost": int(days["no_cost"].sum()) if not days.empty else 0,
