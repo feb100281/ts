@@ -117,7 +117,7 @@ python manage.py duck_etl
 📥 СКАЧИВАЕМ НОВЫЕ ПРОДАЖИ
 ────────────────────────
 (с перезаписью файлов)
-1) python manage.py fin_report_range 2026-12-01 2026-12-03 --overwrite
+1) python manage.py fin_report_range 2026-12-02 2026-12-04 --overwrite
 2) python manage.py duck_etl
 3) python manage.py duck_etl --update (если на сервере)
 
@@ -369,8 +369,8 @@ python manage.py zup_payroll --push            # разобрать всё и о
 ### СДЕЛАТЬ НАЧИЛЕНИЯ ПО ЗАРПЛАТЕ (НА МАКЕ- НЕ НА СЕРВЕРЕ)
 python manage.py zup_payroll --push ### это сразу все месяцы
 
-python manage.py zup_payroll --month 2026-10            # только проверить октябрь, ничего не пишет
-python manage.py zup_payroll --month 2026-10 --push     # заменить только октябрь и отправить на сервер
+python manage.py zup_payroll --month 2026-11            # только проверить октябрь, ничего не пишет
+python manage.py zup_payroll --month 2026-11 --push     # заменить только октябрь и отправить на сервер
 
 
 

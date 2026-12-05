@@ -106,6 +106,9 @@ matched AS (
         ON e.upd_sa_name = t.upd_sa_name
     LEFT JOIN inventories.wb_product p
         ON CASE WHEN e.upd_sa_name IS NOT NULL THEN p.sa_name = trim(t.upd_sa_name)
+                -- короткий артикул (меньше 9 знаков) без точной карточки не подбираем по началу:
+                -- иначе он цепляет чужие карточки с тем же началом
+                WHEN length(trim(t.upd_sa_name)) < 9 THEN FALSE
                 ELSE starts_with(p.sa_name, t.prefix) OR starts_with(p.sa_name, '0' || t.prefix9) END
     GROUP BY t.upd_sa_name
 )
