@@ -7,7 +7,7 @@ from decimal import Decimal
 from django.db.models import Sum
 
 from corporate.models import BankAccount
-from treasury.models import BankStatements, CfData
+from treasury.models import BankStatements, CfData, CounterpartyAccount, TransitAccount
 
 DAY = timedelta(days=1)
 OWN_NAME = re.compile(r"трендсеттер|trendsetter|տրենդսետտեր", re.I)
@@ -101,10 +101,16 @@ def check(owner, today: date | None = None) -> dict:
                      "first": first, "last": last.finish if last else None,
                      "eb": last_eb, "issues": issues})
 
-    unknown = _unknown_accounts(owner, {a.account for a in BankAccount.objects.all()})
+    unknown = _unknown_accounts(owner, {a.account for a in BankAccount.objects.all()} | _foreign_accounts())
     return {"owner": owner, "start": start, "end": end, "rows": rows, "unknown": unknown,
             "text": _request(owner, start, end, ask, refetch, unknown),
             "ok": all(not r["issues"] for r in rows) and not unknown}
+
+
+def _foreign_accounts() -> set:
+    """Счета, уже признанные чужими: привязанные к стороннему контрагенту и транзитные счета банков."""
+    bound = {a for a, n in CounterpartyAccount.objects.values_list("account", "cp__name") if not OWN_NAME.search(n or "")}
+    return bound | set(TransitAccount.objects.values_list("account", flat=True))
 
 
 def _unknown_accounts(owner, ours: set) -> list:
