@@ -41,6 +41,8 @@ MANUAL_PREFIX = "MANUAL"                 # глава ручных провод�
 ADJ_CHAPTER = "ADJ_GL"                   # корректировки GL (grossbook.GlAdjustment)
 PL_PARENTS = (25, 26, 27)                # группы счетов P&L, как в pl_for_csv
 GOODS_SUB, GOODS_BS = "1211", "130"     # подстатья «Закупка товара», счёт BS товара
+# счета P&L, которые попадают в P&L пакета (разделы 5–8); 520000 и 410000 — только WB через FIFO
+PL_IN_REPORT = ("420000", "610000", "620000", "630000")
 
 FACT_SQL = """
 SELECT f.contract_id AS cid, LAST_DAY(f.date_from)::DATE AS me, f.acc_id,
@@ -152,6 +154,11 @@ FLAGS = {
     "balance": ("Остаток на расчётах (аванс / долг)",
                 "Справочно: при начислениях по актам остаток — это аванс или долг. Сверить с "
                 "актом сверки, если сумма неожиданная.", 8),
+    "off_pl": ("Счёт P&L не попадает в P&L",
+               "В договоре или условиях указать счёт P&L 610000 (накладные), 620000 "
+               "(корпоративные), 420000 (прочие) или 630000 (финансовые) и запустить GL ETL. "
+               "Остальные счета P&L (например, 520000) в P&L пакета не попадают: себестоимость "
+               "считается по продажам FIFO.", 3),
     "nowhere": ("Деньги есть, никуда не списано",
                 "Условия есть, а начислений нет: запустить GL ETL; проверить даты условий и "
                 "параметры (например, сумму в месяц).", 4),
@@ -381,6 +388,9 @@ def build(report_date: date, con) -> dict:
     df["st_name"] = df["st_acc"].map(acc_name)
     df["pl_name"] = df["cid"].map(lambda c: _join(acc_name.get(a) for a in pl_of.get(c, ())))
     df["bs_name"] = df["cid"].map(lambda c: _join(acc_name.get(a) for a in bs_of.get(c, ())))
+    df["pl_off"] = df["cid"].map(lambda c: _join(
+        acc_name.get(a) for a in pl_of.get(c, ())
+        if not str(coa["code"].get(a, "")).startswith(PL_IN_REPORT)))
     bs_codes = df["cid"].map(lambda c: [str(coa["code"].get(a, "")) for a in bs_of.get(c, ())])
     df["bs_goods"] = bs_codes.map(lambda cs: any(x.startswith(GOODS_BS) for x in cs))
     df["cash_based"] = df["method"].fillna("").str.contains("cash", case=False)
@@ -451,6 +461,8 @@ def build(report_date: date, con) -> dict:
             return "no_fn"
         if not r["pl_name"] and not r["bs_name"]:
             return "no_target"
+        if r["pl_off"] and money >= TOL_RUB:
+            return "off_pl"
         fn = str(r["fn"] or "").lower()
         # займ/кредит: тело остаётся на расчётах, при нулевой ставке списаний нет — это норма
         loan = "deposit" not in fn and any(x in fn for x in ("borrow", "loan", "займ"))
@@ -486,6 +498,8 @@ def build(report_date: date, con) -> dict:
             return abs(r["bs"])
         if f == "goods_pl":
             return abs(r["pl"])
+        if f == "off_pl":
+            return abs(r["pl"]) if abs(r["pl"]) >= TOL_RUB else max(r["paid"], r["got"], r["turn"])
         if f == "outside":
             return r["out_sum"]
         if f == "plan":
@@ -517,6 +531,9 @@ def build(report_date: date, con) -> dict:
         if f == "deposit":
             return (f"Деньги: {money}. Тело депозита на балансе: {_rub(r['bs'])} — возврат без "
                     f"размещения. Проценты в P&L: {_rub(r['pl'])}.")
+        if f == "off_pl":
+            return (f"Деньги: {money}. Счёт P&L в договоре или условиях: {r['pl_off']} — в P&L "
+                    f"пакета не попадает. Списано на счета P&L: {_rub(r['pl'])}.")
         if f == "goods_pl":
             return (f"Платежи по подстатье «Закупка товара» (1211…) — {_rub(r['goods'])} из "
                     f"{_rub(r['turn'])}, а списываются в P&L ({r['pl_name']}) — "
@@ -679,6 +696,9 @@ NOTES = [
                       "срок» — с начала по конец условий, «на отчётную дату» — месяцы, начисление "
                       "по которым уже должно быть. Cash Based — сумма оплат. Остальные функции "
                       "(аренда, займы, депозиты) пока без плана."),
+    ("Счёт P&L", "В P&L пакета попадают только счета 420000, 610000, 620000 и 630000. Договор, у "
+                 "которого в условиях другой счёт P&L (например, 520000), — замечание «Счёт P&L не "
+                 "попадает в P&L»: деньги ушли, а в P&L расхода нет."),
     ("Порог", "Суммы меньше 1 000 ₽ — не замечание; расхождение с планом — меньше 2%."),
 ]
 
