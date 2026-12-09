@@ -1,0 +1,24 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<div style="max-width:820px">
+  <p style="font-size:15px"><b>{{ label }}</b> — каналы будут перезаписаны у <b>всех</b> строк выбранных УПД,
+  в том числе проставленные вручную или из шаблона себестоимости. Отменить это нельзя: вернуть каналы
+  можно только повторной загрузкой шаблона себестоимости.</p>
+  <table style="width:100%;margin:12px 0">
+    <thead><tr><th>УПД</th><th>Дата</th><th>Сейчас</th><th>Строк</th><th>Станет</th></tr></thead>
+    <tbody>
+    {% for d, now, total, target in rows %}
+      <tr><td>{{ d.number }}</td><td>{{ d.date|date:"d.m.Y" }}</td><td>{{ now }}</td>
+          <td>{{ total }}</td><td><b>{{ target }}</b></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <form method="post">{% csrf_token %}
+    {% for id in selected %}<input type="hidden" name="{{ action_checkbox_name }}" value="{{ id }}">{% endfor %}
+    <input type="hidden" name="action" value="{{ action }}">
+    <input type="hidden" name="confirm" value="yes">
+    <input type="submit" class="button" style="background:#ba2121;color:#fff" value="Да, перезаписать каналы">
+    <a href="" class="button cancel-link" style="margin-left:10px">Отмена</a>
+  </form>
+</div>
+{% endblock %}

@@ -7,7 +7,7 @@ from django.db.models import Count, Q, F, Sum, ExpressionWrapper, DecimalField
 from django.utils.html import format_html
 from .reporting.builder import MissingFieldsReportGenerator
 from .models import (
-    Lot, LotFile, UpdDocument, UpdDocumentFile, WbProduct, UPDData
+    Lot, LotFile, UpdDocument, UpdDocumentFile, WbProduct, UPDData, CHANNELS
 )
 from django.urls import path
 from django.shortcuts import render
@@ -135,7 +135,8 @@ class UpdDocumentAdmin(admin.ModelAdmin):
     date_hierarchy = "date"
     form = UpdDocumentForm
     actions = ['export_complete_package', 'export_registry_excel',  'export_registry_pdf', 'export_upd_separate_files', 'cost_note',
-               'lines_channel_default', 'lines_channel_wb', 'lines_channel_retail', 'link_cards_by_sa', 'wb_gaps_excel']
+               'link_cards_by_sa', 'wb_gaps_excel',
+               'lines_channel_default', 'lines_channel_wb', 'lines_channel_retail']
 
     def save_model(self, request, obj, form, change):
         super().save_model(request, obj, form, change)
@@ -144,8 +145,34 @@ class UpdDocumentAdmin(admin.ModelAdmin):
             self.message_user(request, f"Канал «{obj.get_default_channel_display()}» применён к строкам: {n}")
 
     def _set_lines_channel(self, request, queryset, channel, label):
-        n = UPDData.objects.filter(upd_document__in=queryset).update(channel=channel)
-        self.message_user(request, f"{label}: строк {n} в {queryset.count()} УПД")
+        """Массовая смена канала строк — только после подтверждения; запись в историю УПД."""
+        from django.contrib.admin import helpers
+        from django.template.response import TemplateResponse
+        names = dict(CHANNELS)
+        docs = list(queryset.order_by("date", "number"))
+        if request.POST.get("confirm") != "yes":
+            rows = []
+            for d in docs:
+                cnt = dict(UPDData.objects.filter(upd_document=d).values("channel")
+                           .annotate(n=Count("id")).values_list("channel", "n"))
+                now = ", ".join(f"{names.get(k, 'по умолчанию') if k else 'по умолчанию'}: {v}"
+                                for k, v in cnt.items()) or "строк нет"
+                target = names.get(channel) if channel else (
+                    f"по умолчанию ({d.get_default_channel_display()})")
+                rows.append((d, now, sum(cnt.values()), target))
+            return TemplateResponse(request, "admin/cards/upddocument/confirm_channel.html", {
+                **self.admin_site.each_context(request), "opts": self.model._meta,
+                "title": "Перезаписать каналы строк?", "label": label, "rows": rows,
+                "action": request.POST.get("action"),
+                "selected": request.POST.getlist(helpers.ACTION_CHECKBOX_NAME),
+                "action_checkbox_name": helpers.ACTION_CHECKBOX_NAME,
+            })
+        n = 0
+        for d in docs:
+            k = UPDData.objects.filter(upd_document=d).update(channel=channel)
+            n += k
+            self.log_change(request, d, f"{label}: каналы перезаписаны у {k} строк")
+        self.message_user(request, f"{label}: строк {n} в {len(docs)} УПД")
 
     @admin.action(description='🔗 Привязать карточки и размеры по артикулу (пустые)')
     def link_cards_by_sa(self, request, queryset):
