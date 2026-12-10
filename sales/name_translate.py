@@ -6,7 +6,7 @@ import json
 import re
 
 ARM = re.compile(r"[Ա-֏]")
-BATCH = 80
+BATCH = 40
 
 PROMPT = (
     "Ты переводишь наименования товаров магазина одежды и обуви в Армении с армянского на русский. "
@@ -26,11 +26,26 @@ def _ask(names: list[str]) -> list[str]:
         "messages": [{"role": "user", "content": json.dumps(names, ensure_ascii=False)}],
     })
     text = "".join(b.get("text", "") for b in resp.get("content", []) if b.get("type") == "text")
-    m = re.search(r"\[.*\]", text, re.S)
-    out = json.loads(m.group(0)) if m else []
+    out = _parse(text)
     if len(out) != len(names):
-        raise ValueError(f"перевод вернул {len(out)} строк вместо {len(names)}")
+        raise ValueError(f"перевод вернул {len(out)} строк вместо {len(names)}; "
+                         f"stop={resp.get('stop_reason')}; ответ: {text[:300]!r}")
     return [str(s).strip()[:500] for s in out]
+
+
+def _parse(text: str) -> list:
+    """JSON-массив из ответа: допускает ```json, обёртку-объект и пояснения вокруг."""
+    t = re.sub(r"```(?:json)?", "", text).strip()
+    for cand in (t, t[t.find("["):t.rfind("]") + 1] if "[" in t else ""):
+        try:
+            v = json.loads(cand)
+        except (ValueError, TypeError):
+            continue
+        if isinstance(v, dict):
+            v = next((x for x in v.values() if isinstance(x, list)), [])
+        if isinstance(v, list):
+            return v
+    return []
 
 
 def translate_new(log=print, redo: bool = False) -> int:
