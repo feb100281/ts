@@ -617,3 +617,21 @@ class RetailSale(models.Model):
 
     def __str__(self):
         return f"{self.get_kind_display()} {self.doc_number} от {self.doc_date:%d.%m.%Y}"
+
+
+class RetailSaleName(models.Model):
+    """Перевод наименований розничных товаров (армянский → русский) для дашборда и отчётов."""
+
+    name = models.CharField("Наименование", max_length=500, unique=True)
+    name_ru = models.CharField("По-русски", max_length=500, blank=True, default="")
+    manual = models.BooleanField("Исправлено вручную", default=False,
+                                 help_text="Автоперевод такую строку больше не трогает")
+    updated_at = models.DateTimeField("Изменено", auto_now=True)
+
+    class Meta:
+        verbose_name = "Перевод наименования"
+        verbose_name_plural = "Переводы наименований"
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name_ru or self.name

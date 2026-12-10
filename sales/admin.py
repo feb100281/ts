@@ -529,3 +529,21 @@ class RetailSaleAdmin(admin.ModelAdmin):
             m["cost_net"] = (m["cost"] or 0) - (m["cost_ret"] or 0)
         extra_context = {**(extra_context or {}), "am_months": months}
         return super().changelist_view(request, extra_context=extra_context)
+
+
+from .models import RetailSaleName  # noqa: E402
+
+
+@admin.register(RetailSaleName)
+class RetailSaleNameAdmin(admin.ModelAdmin):
+    list_display = ("name", "name_ru", "manual", "updated_at")
+    list_editable = ("name_ru",)
+    list_filter = ("manual",)
+    search_fields = ("name", "name_ru")
+    readonly_fields = ("updated_at",)
+    list_per_page = 100
+
+    def save_model(self, request, obj, form, change):
+        if change and "name_ru" in form.changed_data:
+            obj.manual = True
+        super().save_model(request, obj, form, change)

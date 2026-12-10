@@ -112,6 +112,27 @@ def prepare(df: pd.DataFrame, company, d_from, d_to, currency: str) -> pd.DataFr
                     profit=(x["a_sale"] - x["a_ret"] - x["a_cogs"]) * k)
 
 
+_names: dict = {"at": 0.0, "map": {}}
+
+
+def names_ru() -> dict:
+    """Наименование → по-русски (справочник переводов), обновляется раз в SIG_EVERY секунд."""
+    now = time.time()
+    if now - _names["at"] >= SIG_EVERY:
+        from sales.models import RetailSaleName
+        _names.update(at=now, map={n: r for n, r in
+                                   RetailSaleName.objects.exclude(name_ru="").values_list("name", "name_ru")})
+    return _names["map"]
+
+
+def with_lang(x: pd.DataFrame, lang: str | None) -> pd.DataFrame:
+    """Наименования на выбранном языке; без перевода остаётся оригинал."""
+    if lang != "ru" or x.empty:
+        return x
+    m = names_ru()
+    return x.assign(name=x["name"].map(m).fillna(x["name"])) if m else x
+
+
 def kpis(x: pd.DataFrame) -> dict:
     s = x[x["is_sale"]]
     checks = s["doc_number"].nunique()

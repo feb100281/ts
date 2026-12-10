@@ -67,7 +67,7 @@ def header():
             ]),
         ]),
         dmc.Divider(my=14, color=COLORS["grid"]),
-        html.Div(style={"display": "grid", "gridTemplateColumns": "minmax(200px,1fr) minmax(260px,1.3fr) auto auto",
+        html.Div(style={"display": "grid", "gridTemplateColumns": "minmax(200px,1fr) minmax(260px,1.3fr) auto auto auto",
                         "gap": "14px", "alignItems": "end"}, children=[
             field("Компания", dmc.Select(id="rs-company", data=[], placeholder="Все компании", clearable=True,
                                          size="sm")),
@@ -78,6 +78,9 @@ def header():
                 {"label": "Посл. месяц", "value": "month"}, {"label": "3 мес.", "value": "q"},
                 {"label": "12 мес.", "value": "year"}, {"label": "Всё", "value": "all"}])),
             field("Валюта", dmc.SegmentedControl(id="rs-currency", value="AMD", data=CURRENCIES, size="sm")),
+            field("Наименования", dmc.SegmentedControl(id="rs-lang", value="hy", size="sm", persistence=True,
+                                                       data=[{"label": "Арм", "value": "hy"},
+                                                             {"label": "Рус", "value": "ru"}])),
         ]),
     ])
 

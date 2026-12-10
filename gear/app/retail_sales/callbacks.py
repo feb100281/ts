@@ -102,10 +102,10 @@ def register(app):
     for k in ("rev", "profit", "cogs", "checks", "qty", "ret"):
         kpi_out += [Output(f"rs-kpi-{k}", "children"), Output(f"rs-kpi-{k}-sub", "children")]
 
-    def _slice(company, dates, cur):
+    def _slice(company, dates, cur, lang=None):
         df = data.load()
         d1, d2 = (list(dates) + [None, None])[:2] if dates else (None, None)
-        return df, d1, d2, data.prepare(df, company, d1, d2, cur)
+        return df, d1, d2, data.with_lang(data.prepare(df, company, d1, d2, cur), lang)
 
     @app.callback(
         *kpi_out,
@@ -117,9 +117,10 @@ def register(app):
         Input("rs-dates", "value"),
         Input("rs-currency", "value"),
         Input("rs-version", "data"),
+        Input("rs-lang", "value"),
     )
-    def summary(company, dates, cur, _v):
-        df, d1, d2, x = _slice(company, dates, cur)
+    def summary(company, dates, cur, _v, lang):
+        df, d1, d2, x = _slice(company, dates, cur, lang)
         k = data.kpis(x)
         kp = [
             _money(k["rev"], cur), f"С НДС {_money(k['rev_vat'], cur)} · НДС {_money(k['vat'], cur)}",
@@ -167,10 +168,11 @@ def register(app):
         Input("rs-currency", "value"),
         Input("rs-group", "value"),
         Input("rs-version", "data"),
+        Input("rs-lang", "value"),
         State("rs-grid", "dashGridOptions"),
     )
-    def grid(company, dates, cur, level, _v, grid_opts):
-        _df, _d1, _d2, x = _slice(company, dates, cur)
+    def grid(company, dates, cur, level, _v, lang, grid_opts):
+        _df, _d1, _d2, x = _slice(company, dates, cur, lang)
         g = data.grouped(x, level)
         total = {"rev": g["rev"].sum(), "rev_vat": g["rev_vat"].sum(), "vat": g["vat"].sum(), "sale": g["sale"].sum(), "ret": g["ret"].sum(), "cogs": g["cogs"].sum(),
                  "profit": g["profit"].sum(), "qty": g["qty"].sum(), "qty_ret": g["qty_ret"].sum(),
@@ -208,12 +210,13 @@ def register(app):
         State("rs-dates", "value"),
         State("rs-currency", "value"),
         State("rs-group", "value"),
+        State("rs-lang", "value"),
         prevent_initial_call=True,
     )
-    def download(_n_clicks, company, companies, dates, cur, level):
+    def download(_n_clicks, company, companies, dates, cur, level, lang):
         df = data.load()
         d1, d2 = (list(dates) + [None, None])[:2] if dates else (None, None)
-        x = data.prepare(df, company, d1, d2, cur)
+        x = data.with_lang(data.prepare(df, company, d1, d2, cur), lang)
         name = next((c["label"] for c in companies or [] if c["value"] == company), "Все компании")
         meta = {"company": name, "period": _period_text(d1, d2), "currency": cur}
         content = export.build(x, data.kpis(x), data.by_month(x), data.grouped(x, level), level, meta,

@@ -74,6 +74,7 @@ class Command(BaseCommand):
                 self.stdout.write(f"— {f.name}")
                 self.stdout.write(self.style.ERROR(f"  ✗ {exc}"))
 
+        new_sales = 0
         for f in sales_files:
             try:
                 with transaction.atomic():
@@ -82,6 +83,7 @@ class Command(BaseCommand):
                     if res.get("skipped"):
                         skipped += 1
                     else:
+                        new_sales += 1
                         self.stdout.write(f"— {f.name} (продажи)")
                         for line in lines:
                             self.stdout.write(line)
@@ -98,6 +100,13 @@ class Command(BaseCommand):
             for owner_id in owners:
                 reassign(owner_id, log=self.stdout.write)
             retranslate(log=self.stdout.write)
+
+        if not dry_run and new_sales:                       # перевод новых наименований на русский
+            try:
+                from sales.name_translate import translate_new
+                translate_new(log=self.stdout.write)
+            except Exception as exc:
+                self.stdout.write(f"Переводы наименований: {type(exc).__name__}: {exc}")
 
         note = " (пробный прогон, ничего не записано)" if dry_run else ""
         self.stdout.write(self.style.SUCCESS(f"Выписок: {len(files)}, файлов продаж: {len(sales_files)}, "
