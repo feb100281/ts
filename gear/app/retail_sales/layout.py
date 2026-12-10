@@ -86,7 +86,7 @@ MONEY = {"function": "params.value == null ? '' : Math.round(params.value).toLoc
 INT = MONEY
 PCT = {"function": "params.value == null ? '' : params.value.toFixed(1).replace('.', ',') + '%'"}
 DATE = {"function": "params.value && !isNaN(Date.parse(params.value)) ? new Date(params.value).toLocaleDateString('ru-RU') : (params.value || '')"}
-WEEK = {"function": "if (!params.value || isNaN(Date.parse(params.value))) { return params.value || ''; } const a = new Date(params.value); const b = new Date(a.getTime() + 6 * 864e5); const f = d => d.toLocaleDateString('ru-RU', {day: '2-digit', month: '2-digit'}); return f(a) + ' – ' + f(b) + '.' + b.getFullYear();"}
+WEEK = {"function": "params.value && !isNaN(Date.parse(params.value)) ? new Date(params.value).toLocaleDateString('ru-RU', {day: '2-digit', month: '2-digit'}) + ' – ' + new Date(Date.parse(params.value) + 6 * 864e5).toLocaleDateString('ru-RU') : (params.value || '')"}
 MONTH = {"function": "params.value && !isNaN(Date.parse(params.value)) ? new Date(params.value).toLocaleDateString('ru-RU', {month: 'long', year: 'numeric'}) : (params.value || '')"}
 
 NUM_COL = {"type": "rightAligned", "filter": "agNumberColumnFilter", "minWidth": 110}
@@ -106,7 +106,8 @@ def column_defs(level: str, cur: str) -> list[dict]:
         "day": [{"field": "d", "headerName": "Дата", "valueFormatter": DATE, "filter": "agDateColumnFilter",
                  "pinned": "left", "minWidth": 120}],
         "week": [{"field": "week", "headerName": "Неделя (пн–вс)", "valueFormatter": WEEK, "pinned": "left",
-                  "minWidth": 170}],
+                  "filter": "agDateColumnFilter", "minWidth": 190},
+                 {"field": "week_no", "headerName": "№ недели", "pinned": "left", "minWidth": 110}],
         "month": [{"field": "month", "headerName": "Месяц", "valueFormatter": MONTH, "pinned": "left",
                    "minWidth": 120}],
     }[level]

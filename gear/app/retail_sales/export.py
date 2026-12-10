@@ -18,7 +18,7 @@ def _head(level: str) -> list[tuple[str, str, str]]:
         "sku": [("article", "Артикул", "text"), ("size", "Размер", "text"), ("name", "Наименование", "text")],
         "check": [("doc_number", "Чек", "text"), ("d", "Дата", "date")],
         "day": [("d", "Дата", "date")],
-        "week": [("week", "Неделя с", "date")],
+        "week": [("week", "Неделя с (пн)", "date"), ("week_no", "№ недели", "text")],
         "month": [("month", "Месяц", "month")],
     }[level]
 

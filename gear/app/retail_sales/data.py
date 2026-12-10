@@ -211,6 +211,9 @@ def grouped(x: pd.DataFrame, level: str) -> pd.DataFrame:
     if "d" in keys:
         agg.pop("last")
     g = x.groupby(keys, sort=False, observed=True).agg(**agg).reset_index()
+    if level == "week":
+        iso = g["week"].dt.isocalendar()
+        g["week_no"] = [f"{w} нед. {y}" for w, y in zip(iso["week"], iso["year"])]
     total = g["rev"].sum()
     g["vat"] = g["rev_vat"] - g["rev"]
     g["margin"] = (g["profit"] / g["rev"] * 100).where(g["rev"] != 0)
