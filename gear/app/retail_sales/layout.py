@@ -210,7 +210,7 @@ def build():
                          children=[kpi(*k) for k in KPIS]),
                 html.Div(style={"display": "grid", "gridTemplateColumns": "repeat(auto-fit, minmax(520px, 1fr))",
                                 "gap": "12px", "marginBottom": "12px"}, children=[
-                    panel("По месяцам", "Выручка нетто, себестоимость, возвраты и валовая маржа", "rs-months"),
+                    panel("По месяцам", "Высота столбца — выручка нетто: себестоимость + валовая прибыль; ниже нуля — возвраты", "rs-months"),
                 html.Div(style={**PANEL, "minWidth": 0}, children=[
                     dmc.Group(justify="space-between", align="flex-start", children=[
                         dmc.Stack(gap=0, children=[

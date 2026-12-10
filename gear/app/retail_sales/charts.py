@@ -41,10 +41,16 @@ def months(m: pd.DataFrame, cur: str) -> go.Figure:
         return empty()
     x = [_mlabel(t) for t in m["month"]]
     fig = go.Figure()
-    fig.add_bar(x=x, y=m["rev"], name="Выручка нетто", marker_color=COLORS["accent"],
-                hovertemplate="%{y:,.0f} " + cur + "<extra></extra>")
+    gp = m["rev"] - m["cogs"]
+    rev_txt = [f"{v / 1e6:.1f}M" if abs(v) >= 1e6 else f"{v / 1e3:.0f}K" for v in m["rev"]]
+    cd = m[["rev"]].assign(c=m["cogs"], g=gp).values
+    hover = ("Выручка нетто: %{customdata[0]:,.0f} " + cur + "<br>Себестоимость: %{customdata[1]:,.0f} " + cur
+             + "<br>Валовая прибыль: %{customdata[2]:,.0f} " + cur + "<extra></extra>")
     fig.add_bar(x=x, y=m["cogs"], name="Себестоимость", marker_color=COLORS["cost"],
-                hovertemplate="%{y:,.0f} " + cur + "<extra></extra>")
+                customdata=cd, hovertemplate=hover)
+    fig.add_bar(x=x, y=gp, name="Валовая прибыль", marker_color=COLORS["accent"],
+                customdata=cd, hovertemplate=hover, text=rev_txt, textposition="outside",
+                textfont={"size": 10, "color": COLORS["muted"]}, cliponaxis=False)
     fig.add_bar(x=x, y=-m["ret"], name="Возвраты", marker_color=COLORS["returns"],
                 hovertemplate="%{y:,.0f} " + cur + "<extra></extra>")
     fig.add_scatter(x=x, y=m["margin"], name="Маржа, %", yaxis="y2", mode="lines+markers",
