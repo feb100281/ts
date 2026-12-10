@@ -1,0 +1,192 @@
+# gear/app/retail_sales/layout.py
+from __future__ import annotations
+
+import dash_ag_grid as dag
+import dash_mantine_components as dmc
+from dash import dcc, html
+from dash_iconify import DashIconify
+
+from .config import APP_TITLE, COLORS, CURRENCIES, FONT, GROUPINGS, PLOTLY_CONFIG
+
+PANEL = {"backgroundColor": COLORS["white"], "border": f"1px solid {COLORS['border']}", "padding": "16px"}
+
+KPIS = [
+    ("rev", "Выручка нетто", "solar:wallet-money-linear", COLORS["accent"]),
+    ("profit", "Валовая прибыль", "solar:graph-up-linear", COLORS["amber"]),
+    ("cogs", "Себестоимость", "solar:box-linear", COLORS["cost"]),
+    ("checks", "Чеков", "solar:bill-list-linear", COLORS["blue"]),
+    ("qty", "Продано, шт", "solar:t-shirt-linear", COLORS["accent_2"]),
+    ("ret", "Возвраты", "solar:undo-left-round-linear", COLORS["returns"]),
+]
+
+
+def kpi(key: str, title: str, icon: str, accent: str):
+    return html.Div(
+        style={**PANEL, "padding": "14px 16px", "borderTop": f"3px solid {accent}", "minWidth": 0},
+        children=[
+            dmc.Group(justify="space-between", align="center", wrap="nowrap", children=[
+                dmc.Text(title, size="xs", fw=600, c=COLORS["muted"], tt="uppercase", style={"letterSpacing": ".05em"}),
+                DashIconify(icon=icon, width=18, color=accent),
+            ]),
+            dmc.Text(id=f"rs-kpi-{key}", children="—", fw=800, style={"fontSize": "24px", "lineHeight": 1.2},
+                     c=COLORS["text"], mt=6),
+            dmc.Text(id=f"rs-kpi-{key}-sub", children=" ", size="xs", c=COLORS["muted"], mt=2),
+        ],
+    )
+
+
+def panel(title: str, subtitle: str, graph_id: str, height: int = 340):
+    return html.Div(style={**PANEL, "minWidth": 0}, children=[
+        dmc.Text(title, fw=700, size="sm", c=COLORS["text"]),
+        dmc.Text(subtitle, size="xs", c=COLORS["muted"], mb=8),
+        dcc.Graph(id=graph_id, config=PLOTLY_CONFIG, style={"height": f"{height}px"}),
+    ])
+
+
+def field(label: str, component):
+    return dmc.Stack(gap=4, children=[
+        dmc.Text(label, size="xs", fw=600, c=COLORS["muted"], tt="uppercase", style={"letterSpacing": ".05em"}),
+        component,
+    ])
+
+
+def header():
+    return html.Div(style={**PANEL, "borderTop": f"3px solid {COLORS['accent']}", "padding": "18px 20px"}, children=[
+        dmc.Group(justify="space-between", align="flex-start", children=[
+            dmc.Stack(gap=2, children=[
+                dmc.Text("Дашборд · Армения · 1С", size="xs", fw=600, c=COLORS["muted"], tt="uppercase",
+                         style={"letterSpacing": ".08em"}),
+                dmc.Text(APP_TITLE, fw=800, style={"fontSize": "26px", "letterSpacing": "-.01em"}),
+                dmc.Text(id="rs-subtitle", children=" ", size="sm", c=COLORS["muted"]),
+            ]),
+            dmc.Group(gap=8, children=[
+                dmc.Button("Обновить данные", id="rs-refresh", variant="default", size="sm",
+                           leftSection=DashIconify(icon="solar:refresh-linear", width=16)),
+                dmc.Button("Скачать отчёт Excel", id="rs-export", color="teal", size="sm",
+                           leftSection=DashIconify(icon="solar:download-minimalistic-linear", width=16)),
+            ]),
+        ]),
+        dmc.Divider(my=14, color=COLORS["grid"]),
+        html.Div(style={"display": "grid", "gridTemplateColumns": "minmax(200px,1fr) minmax(260px,1.3fr) auto auto",
+                        "gap": "14px", "alignItems": "end"}, children=[
+            field("Компания", dmc.Select(id="rs-company", data=[], placeholder="Все компании", clearable=True,
+                                         size="sm")),
+            field("Период", dmc.DatePickerInput(id="rs-dates", type="range", valueFormat="DD.MM.YYYY",
+                                                firstDayOfWeek=1, size="sm", allowSingleDateInRange=True,
+                                                leftSection=DashIconify(icon="solar:calendar-linear", width=15))),
+            field("Быстрый выбор", dmc.SegmentedControl(id="rs-preset", value="month", size="sm", data=[
+                {"label": "Посл. месяц", "value": "month"}, {"label": "3 мес.", "value": "q"},
+                {"label": "12 мес.", "value": "year"}, {"label": "Всё", "value": "all"}])),
+            field("Валюта", dmc.SegmentedControl(id="rs-currency", value="AMD", data=CURRENCIES, size="sm")),
+        ]),
+    ])
+
+
+MONEY = {"function": "params.value == null ? '' : Math.round(params.value).toLocaleString('ru-RU')"}
+INT = MONEY
+PCT = {"function": "params.value == null ? '' : params.value.toFixed(1).replace('.', ',') + '%'"}
+DATE = {"function": "params.value && !isNaN(Date.parse(params.value)) ? new Date(params.value).toLocaleDateString('ru-RU') : (params.value || '')"}
+MONTH = {"function": "params.value && !isNaN(Date.parse(params.value)) ? new Date(params.value).toLocaleDateString('ru-RU', {month: 'long', year: 'numeric'}) : (params.value || '')"}
+
+NUM_COL = {"type": "rightAligned", "filter": "agNumberColumnFilter", "minWidth": 110}
+
+
+def column_defs(level: str, cur: str) -> list[dict]:
+    head = {
+        "model": [{"field": "article_invoice", "headerName": "Модель", "pinned": "left", "minWidth": 110},
+                  {"field": "name", "headerName": "Наименование", "minWidth": 280, "flex": 2,
+                   "tooltipField": "name"}],
+        "sku": [{"field": "article", "headerName": "Артикул", "pinned": "left", "minWidth": 120},
+                {"field": "size", "headerName": "Размер", "minWidth": 80},
+                {"field": "name", "headerName": "Наименование", "minWidth": 260, "flex": 2, "tooltipField": "name"}],
+        "check": [{"field": "doc_number", "headerName": "Чек", "pinned": "left", "minWidth": 140},
+                  {"field": "d", "headerName": "Дата", "valueFormatter": DATE, "filter": "agDateColumnFilter",
+                   "minWidth": 110}],
+        "day": [{"field": "d", "headerName": "Дата", "valueFormatter": DATE, "filter": "agDateColumnFilter",
+                 "pinned": "left", "minWidth": 120}],
+        "month": [{"field": "month", "headerName": "Месяц", "valueFormatter": MONTH, "pinned": "left",
+                   "minWidth": 120}],
+    }[level]
+    margin_style = {"styleConditions": [
+        {"condition": "params.value != null && params.value < 0",
+         "style": {"color": COLORS["returns"], "fontWeight": 600}},
+        {"condition": "params.value != null && params.value >= 50",
+         "style": {"color": COLORS["accent"], "fontWeight": 600}},
+    ]}
+    body = [
+        {"field": "qty", "headerName": "Продано, шт", "valueFormatter": INT, **NUM_COL},
+        {"field": "qty_ret", "headerName": "Возврат, шт", "valueFormatter": INT, **NUM_COL},
+        {"field": "rev", "headerName": f"Выручка нетто, {cur}", "valueFormatter": MONEY, **NUM_COL,
+         "sort": "desc", "minWidth": 140, "cellStyle": {"fontWeight": 600}},
+        {"field": "share", "headerName": "Доля, %", "valueFormatter": PCT, **NUM_COL, "minWidth": 90},
+        {"field": "ret", "headerName": f"Возвраты, {cur}", "valueFormatter": MONEY, **NUM_COL},
+        {"field": "cogs", "headerName": f"Себестоимость, {cur}", "valueFormatter": MONEY, **NUM_COL,
+         "minWidth": 140},
+        {"field": "profit", "headerName": f"Валовая прибыль, {cur}", "valueFormatter": MONEY, **NUM_COL,
+         "minWidth": 150},
+        {"field": "margin", "headerName": "Маржа, %", "valueFormatter": PCT, **NUM_COL, "minWidth": 95,
+         "cellStyle": margin_style},
+        {"field": "disc", "headerName": f"Скидки, {cur}", "valueFormatter": MONEY, **NUM_COL},
+        {"field": "checks", "headerName": "Чеков", "valueFormatter": INT, **NUM_COL, "minWidth": 90},
+    ]
+    if level in ("model", "sku"):
+        body.append({"field": "last", "headerName": "Последняя продажа", "valueFormatter": DATE,
+                     "filter": "agDateColumnFilter", "minWidth": 130})
+    return head + body
+
+
+def grid_section():
+    return html.Div(style=PANEL, children=[
+        dmc.Group(justify="space-between", align="flex-end", mb=10, children=[
+            dmc.Stack(gap=0, children=[
+                dmc.Text("Детализация", fw=700, size="sm"),
+                dmc.Text("Сортировка — по клику на заголовок; фильтр — в меню колонки; поиск — по всем колонкам",
+                         size="xs", c=COLORS["muted"]),
+            ]),
+            dmc.Group(gap=10, children=[
+                dmc.SegmentedControl(id="rs-group", value="model", data=GROUPINGS, size="xs"),
+                dmc.TextInput(id="rs-search", placeholder="Поиск: модель, артикул, название, чек…", size="xs",
+                              w=300, leftSection=DashIconify(icon="solar:magnifer-linear", width=14),
+                              debounce=300),
+            ]),
+        ]),
+        dag.AgGrid(
+            id="rs-grid", rowData=[], columnDefs=column_defs("model", "AMD"),
+            defaultColDef={"sortable": True, "resizable": True, "filter": True, "floatingFilter": False,
+                           "minWidth": 90, "suppressHeaderMenuButton": False, "wrapHeaderText": True,
+                           "autoHeaderHeight": True},
+            dashGridOptions={"pagination": True, "paginationPageSize": 50,
+                             "paginationPageSizeSelector": [25, 50, 100, 500], "animateRows": False,
+                             "enableCellTextSelection": True, "rowHeight": 36, "tooltipShowDelay": 300,
+                             "pinnedBottomRowData": []},
+            className="ag-theme-quartz", style={"height": "600px", "width": "100%"},
+        ),
+    ])
+
+
+def build():
+    return dmc.MantineProvider(
+        theme={"primaryColor": "teal", "fontFamily": FONT, "headings": {"fontFamily": FONT}, "defaultRadius": 0},
+        children=html.Div(style={"minHeight": "100vh", "backgroundColor": COLORS["page"], "padding": "18px 22px 40px",
+                                 "fontFamily": FONT}, children=[
+            dcc.Store(id="rs-version", data=0),
+            dcc.Download(id="rs-download"),
+            header(),
+            dcc.Loading(type="dot", color=COLORS["accent"], delay_show=300, children=html.Div(children=[
+                html.Div(style={"display": "grid", "gridTemplateColumns": "repeat(auto-fit, minmax(190px, 1fr))",
+                                "gap": "12px", "margin": "14px 0"},
+                         children=[kpi(*k) for k in KPIS]),
+                html.Div(style={"display": "grid", "gridTemplateColumns": "repeat(auto-fit, minmax(520px, 1fr))",
+                                "gap": "12px", "marginBottom": "12px"}, children=[
+                    panel("По месяцам", "Выручка нетто, себестоимость, возвраты и валовая маржа", "rs-months"),
+                    panel("По дням", "Выручка за день и скользящее среднее за 7 дней", "rs-days"),
+                    panel("Топ-15 моделей", "По выручке нетто; подпись — валовая маржа", "rs-top", 460),
+                    panel("Когда покупают", "Средняя выручка по дню недели и часу", "rs-heat", 460),
+                ]),
+            ])),
+            grid_section(),
+        ]),
+    )
+
+
+layout = build()

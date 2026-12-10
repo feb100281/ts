@@ -10,7 +10,8 @@ from django.http import HttpResponseForbidden
 
 # имя приложения → право (выдаётся в админке пользователю или группе)
 PROTECTED_APPS = {
-    "manpack_app": "gear.view_manpack",
+    "manpack_app": ("gear.view_manpack", "Управленческий пакет"),
+    "retail_sales_app": ("gear.view_retailsales", "Розничные продажи"),
 }
 
 
@@ -22,13 +23,13 @@ class DashAppAccessMiddleware:
         path = request.path
         if path.startswith("/apps/app/"):
             name = path[len("/apps/app/"):].split("/", 1)[0]
-            perm = PROTECTED_APPS.get(name)
+            perm, title = PROTECTED_APPS.get(name, (None, ""))
             if perm:
                 user = getattr(request, "user", None)
                 if user is None or not user.is_authenticated:
                     return redirect_to_login(request.get_full_path())
                 if not (user.is_superuser or user.has_perm(perm)):
                     return HttpResponseForbidden(
-                        "Нет доступа к разделу «Управленческий пакет». "
+                        f"Нет доступа к разделу «{title}». "
                         "Обратитесь к администратору.")
         return self.get_response(request)

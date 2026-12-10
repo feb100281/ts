@@ -11,7 +11,8 @@
     <input type="file" name="file" accept=".xlsx" required>
     <label style="margin-left:8px;font-size:12px"><input type="checkbox" name="force"> перечитать, даже если файл уже загружали</label>
     <div style="margin-top:8px"><input type="submit" class="button default" value="Загрузить">
-      <a href="{% url 'admin:sales_retailsale_log' %}" target="_blank" style="margin-left:12px">Журнал загрузки</a></div>
+      <a href="{% url 'admin:sales_retailsale_log' %}" target="_blank" style="margin-left:12px">Журнал загрузки</a>
+      <a href="/apps/app/retail_sales_app/" target="_blank" style="margin-left:12px;font-weight:600">Открыть дашборд ↗</a></div>
   </form>
   {% if am_months %}
   <table style="font-size:12px">

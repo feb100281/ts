@@ -45,6 +45,13 @@ class ManPack(models.Model):
         verbose_name_plural = "Управленческий пакет"
 
 
+class RetailSales(models.Model):
+    class Meta:
+        managed = False
+        verbose_name = "Розничные продажи"
+        verbose_name_plural = "Розничные продажи"
+
+
 class Exports(models.Model):
     """Заглушка: держит права на выгрузки из верхнего меню админки.
 

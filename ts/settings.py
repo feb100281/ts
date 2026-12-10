@@ -428,6 +428,7 @@ JAZZMIN_SETTINGS = {
         "gear.Stats": "fa-solid fa-square-poll-vertical",
         "gear.Loans": "fa-solid fa-hand-holding-dollar",
         "gear.ManPack": "fa-solid fa-briefcase",
+        "gear.RetailSales": "fa-solid fa-store",
         
         # --- ОТЧЕТЫ / ПРЕЗЕНТАЦИИ ---
         "reports": "fa-solid fa-chart-area",
