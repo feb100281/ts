@@ -455,8 +455,77 @@ class RetailSaleAdmin(admin.ModelAdmin):
     date_hierarchy = "doc_date"
     list_per_page = 50
 
+    change_list_template = "admin/sales/retailsale/change_list.html"
+
     def has_add_permission(self, request):
         return False
 
     def has_change_permission(self, request, obj=None):
         return False
+
+    def get_urls(self):
+        return [
+            path("upload/", self.admin_site.admin_view(self.upload_view), name="sales_retailsale_upload"),
+            path("log/", self.admin_site.admin_view(self.log_view), name="sales_retailsale_log"),
+        ] + super().get_urls()
+
+    @staticmethod
+    def _inbox():
+        from pathlib import Path
+        from django.conf import settings
+        return Path(settings.MEDIA_ROOT) / "am_inbox"
+
+    def upload_view(self, request):
+        """Файл продаж 1С: месяцы из файла заменяются целиком; загрузка в фоне."""
+        import hashlib
+        import subprocess
+        import sys
+        from pathlib import Path
+        from django.conf import settings
+        from django.shortcuts import redirect
+        back = redirect("admin:sales_retailsale_changelist")
+        f = request.FILES.get("file") if request.method == "POST" else None
+        if f is None or not f.name.lower().endswith(".xlsx"):
+            messages.error(request, "Выберите файл продаж 1С в формате .xlsx")
+            return back
+        data = f.read()
+        folder = self._inbox() / "sales"
+        folder.mkdir(parents=True, exist_ok=True)
+        target = folder / f"{hashlib.sha1(data).hexdigest()[:12]}_{Path(f.name).name}"
+        target.write_bytes(data)
+        from utils.bsparsers.am.sales import is_sales_file
+        if not is_sales_file(target):
+            messages.error(request, f"«{f.name}» не похож на файл продаж и возвратов 1С")
+            return back
+        log_path = self._inbox() / "load.log"
+        with log_path.open("a", encoding="utf-8") as lf:
+            lf.write(f"\n=== {f.name} (админка, {request.user})\n")
+            lf.flush()
+            cmd = [sys.executable, str(Path(settings.BASE_DIR) / "manage.py"), "am_load", str(target),
+                   "--lock", str(self._inbox() / ".load.lock")]
+            if request.POST.get("force"):
+                cmd.append("--force")
+            subprocess.Popen(cmd, cwd=settings.BASE_DIR, stdout=lf, stderr=subprocess.STDOUT,
+                             start_new_session=True)
+        messages.success(request, f"«{f.name}» загружается в фоне (1–3 минуты). Итог — «Журнал загрузки»; "
+                                  f"потом запустите шестерёнку, чтобы продажи попали в P&L.")
+        return back
+
+    def log_view(self, request):
+        log_path = self._inbox() / "load.log"
+        text = log_path.read_text(encoding="utf-8")[-20000:] if log_path.exists() else "Журнал пуст"
+        return HttpResponse(text, content_type="text/plain; charset=utf-8")
+
+    def changelist_view(self, request, extra_context=None):
+        months = (RetailSale.objects.values("owner__name", "period")
+                  .annotate(sales=Sum("amount_novat", filter=Q(kind="sale")),
+                            returns=Sum("amount_novat", filter=Q(kind="return")),
+                            cost=Sum("cost_total", filter=Q(kind="sale")),
+                            cost_ret=Sum("cost_total", filter=Q(kind="return")),
+                            rows=Count("id"))
+                  .order_by("-period", "owner__name")[:24])
+        for m in months:
+            m["net"] = (m["sales"] or 0) - (m["returns"] or 0)
+            m["cost_net"] = (m["cost"] or 0) - (m["cost_ret"] or 0)
+        extra_context = {**(extra_context or {}), "am_months": months}
+        return super().changelist_view(request, extra_context=extra_context)

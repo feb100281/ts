@@ -83,7 +83,9 @@ def _dt(v) -> datetime | None:
     if isinstance(v, datetime):
         return v
     s = str(v).strip()
-    for fmt in ("%d.%m.%Y %H:%M:%S", "%d.%m.%Y %H:%M", "%d.%m.%Y"):
+    # 1С: «01.11.2026 10:46:10»; выгрузка с американской локалью: «11/1/2026 10:46:10 AM»
+    for fmt in ("%d.%m.%Y %H:%M:%S", "%d.%m.%Y %H:%M", "%d.%m.%Y",
+                "%m/%d/%Y %I:%M:%S %p", "%m/%d/%Y %I:%M %p", "%m/%d/%Y %H:%M:%S", "%m/%d/%Y"):
         try:
             return datetime.strptime(s, fmt)
         except ValueError:

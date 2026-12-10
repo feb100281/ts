@@ -1,0 +1,29 @@
+{% extends "admin/change_list.html" %}
+{% load humanize %}
+{% block content_title %}
+<h1>Розничные продажи (Армения)</h1>
+<div style="display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start;margin:8px 0 16px">
+  <form method="post" action="{% url 'admin:sales_retailsale_upload' %}" enctype="multipart/form-data"
+        style="padding:12px 14px;border:1px solid #e5e7eb;border-radius:10px;background:#f9fafb">
+    {% csrf_token %}
+    <div style="font-weight:600;margin-bottom:6px">Загрузить продажи и возвраты из 1С (.xlsx)</div>
+    <div style="font-size:12px;color:#6b7280;margin-bottom:8px">Месяцы из файла заменяются целиком. Потом — шестерёнка, чтобы обновился P&amp;L.</div>
+    <input type="file" name="file" accept=".xlsx" required>
+    <label style="margin-left:8px;font-size:12px"><input type="checkbox" name="force"> перечитать, даже если файл уже загружали</label>
+    <div style="margin-top:8px"><input type="submit" class="button default" value="Загрузить">
+      <a href="{% url 'admin:sales_retailsale_log' %}" target="_blank" style="margin-left:12px">Журнал загрузки</a></div>
+  </form>
+  {% if am_months %}
+  <table style="font-size:12px">
+    <thead><tr><th>Компания</th><th>Месяц</th><th style="text-align:right">Продажи нетто без НДС</th>
+      <th style="text-align:right">Себестоимость</th><th style="text-align:right">Строк</th></tr></thead>
+    <tbody>{% for m in am_months %}
+      <tr><td>{{ m.owner__name }}</td><td>{{ m.period|date:"m.Y" }}</td>
+        <td style="text-align:right">{{ m.net|floatformat:0|intcomma }}</td>
+        <td style="text-align:right">{{ m.cost_net|floatformat:0|intcomma }}</td>
+        <td style="text-align:right">{{ m.rows }}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {% endif %}
+</div>
+{% endblock %}
