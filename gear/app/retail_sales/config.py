@@ -44,6 +44,7 @@ GROUPINGS = [
     {"label": "Артикул и размер", "value": "sku"},
     {"label": "Чек", "value": "check"},
     {"label": "День", "value": "day"},
+    {"label": "Неделя", "value": "week"},
     {"label": "Месяц", "value": "month"},
 ]
 

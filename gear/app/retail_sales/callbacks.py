@@ -35,7 +35,7 @@ def _rows(df: pd.DataFrame) -> list[dict]:
     out = df.copy()
     num = out.select_dtypes("number").columns
     out[num] = out[num].round(2)
-    for c in ("d", "last", "month"):
+    for c in ("d", "last", "month", "week"):
         if c in out:
             out[c] = out[c].dt.strftime("%Y-%m-%d")
     return out.replace({float("nan"): None}).to_dict("records")
@@ -97,7 +97,6 @@ def register(app):
         *kpi_out,
         Output("rs-subtitle", "children"),
         Output("rs-months", "figure"),
-        Output("rs-days", "figure"),
         Output("rs-top", "figure"),
         Output("rs-heat", "figure"),
         Input("rs-company", "value"),
@@ -125,8 +124,25 @@ def register(app):
         else:
             sub = f"{_period_text(d1, d2)} · суммы без НДС, если не указано иное · загружено по {hi:%d.%m.%Y}"
         model = data.grouped(x, "model")
-        return (*kp, sub, charts.months(data.by_month(x), cur), charts.days(data.by_day(x), cur),
-                charts.top(model, cur), charts.heatmap(data.heat(x), cur))
+        return (*kp, sub, charts.months(data.by_month(x), cur), charts.top(model, cur),
+                charts.heatmap(data.heat(x), cur))
+
+    @app.callback(
+        Output("rs-days", "figure"),
+        Output("rs-days-sub", "children"),
+        Input("rs-company", "value"),
+        Input("rs-dates", "value"),
+        Input("rs-currency", "value"),
+        Input("rs-gran", "value"),
+        Input("rs-version", "data"),
+    )
+    def dynamics(company, dates, cur, gran, _v):
+        _df, _d1, _d2, x = _slice(company, dates, cur)
+        if gran == "week":
+            return (charts.weeks(data.by_week(x), cur),
+                    "Выручка по неделям (пн–вс), над столбцом — прирост к прошлой неделе; "
+                    "светлые — неполные недели")
+        return charts.days(data.by_day(x), cur), "Выручка за день и скользящее среднее за 7 дней"
 
     @app.callback(
         Output("rs-grid", "rowData"),
@@ -147,7 +163,8 @@ def register(app):
                  "disc": g["disc"].sum(), "share": 100.0 if len(g) else None,
                  "margin": (g["profit"].sum() / g["rev"].sum() * 100) if g["rev"].sum() else None,
                  "checks": int(x.loc[x["is_sale"], "doc_number"].nunique())}
-        first = {"model": "article_invoice", "sku": "article", "check": "doc_number", "day": "d", "month": "month"}
+        first = {"model": "article_invoice", "sku": "article", "check": "doc_number", "day": "d", "week": "week",
+                 "month": "month"}
         total[first[level]] = f"Итого · {len(g):,} строк".replace(",", " ")
         opts = dict(grid_opts or {})
         opts["pinnedBottomRowData"] = [{k: (round(float(v), 2) if isinstance(v, (int, float)) and k != "checks"
@@ -184,6 +201,7 @@ def register(app):
         x = data.prepare(df, company, d1, d2, cur)
         name = next((c["label"] for c in companies or [] if c["value"] == company), "Все компании")
         meta = {"company": name, "period": _period_text(d1, d2), "currency": cur}
-        content = export.build(x, data.kpis(x), data.by_month(x), data.grouped(x, level), level, meta)
+        content = export.build(x, data.kpis(x), data.by_month(x), data.grouped(x, level), level, meta,
+                               weeks=data.by_week(x))
         fname = f"Розничные продажи {pd.Timestamp(d1 or date.today()):%Y-%m-%d}_{pd.Timestamp(d2 or date.today()):%Y-%m-%d} {cur}.xlsx"
         return dcc.send_bytes(content, fname)

@@ -18,6 +18,7 @@ def _head(level: str) -> list[tuple[str, str, str]]:
         "sku": [("article", "Артикул", "text"), ("size", "Размер", "text"), ("name", "Наименование", "text")],
         "check": [("doc_number", "Чек", "text"), ("d", "Дата", "date")],
         "day": [("d", "Дата", "date")],
+        "week": [("week", "Неделя с", "date")],
         "month": [("month", "Месяц", "month")],
     }[level]
 
@@ -37,6 +38,14 @@ MONTH_COLS = [
     ("rev_vat", "Выручка с НДС", "money"), ("vat", "НДС", "money"), ("cogs", "Себестоимость", "money"),
     ("profit", "Валовая прибыль", "money"), ("margin", "Маржа, %", "pct"), ("checks", "Чеков", "int"),
     ("qty", "Продано, шт", "qty"), ("qty_ret", "Возвращено, шт", "qty"),
+]
+
+WEEK_COLS = [
+    ("week", "Неделя с (пн)", "date"), ("days", "Дней с продажами", "int"), ("rev", "Выручка нетто без НДС", "money"),
+    ("rev_vat", "Выручка с НДС", "money"), ("vat", "НДС", "money"), ("wow", "К прошлой неделе, %", "pct"),
+    ("cogs", "Себестоимость", "money"), ("profit", "Валовая прибыль", "money"), ("margin", "Маржа, %", "pct"),
+    ("checks", "Чеков", "int"), ("avg_check", "Средний чек с НДС", "money"), ("qty", "Продано, шт", "qty"),
+    ("qty_ret", "Возвращено, шт", "qty"), ("ret", "Возвраты без НДС", "money"),
 ]
 
 ROW_COLS = [
@@ -126,7 +135,7 @@ def _summary(wb, mp, k: dict, subtitle: str, cur: str):
 
 
 def build(x: pd.DataFrame, k: dict, months: pd.DataFrame, grouped: pd.DataFrame, level: str,
-          meta: dict) -> bytes:
+          meta: dict, weeks: pd.DataFrame | None = None) -> bytes:
     from openpyxl import Workbook
     from gear.management.commands import mp
 
@@ -135,6 +144,8 @@ def build(x: pd.DataFrame, k: dict, months: pd.DataFrame, grouped: pd.DataFrame,
     wb = Workbook()
     _summary(wb, mp, k, sub, cur)
     _table(wb, mp, "По месяцам", "По месяцам", f"{sub} · {cur}", MONTH_COLS, months)
+    if weeks is not None:
+        _table(wb, mp, "По неделям", "По неделям (понедельник — воскресенье)", f"{sub} · {cur}", WEEK_COLS, weeks)
     lname = dict((g["value"], g["label"]) for g in GROUPINGS)[level]
     _table(wb, mp, lname, f"Детализация: {lname}", f"{sub} · {cur}", _head(level) + BODY, grouped,
            freeze=len(_head(level)))

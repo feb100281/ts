@@ -72,6 +72,30 @@ def days(d: pd.DataFrame, cur: str) -> go.Figure:
     return fig
 
 
+def weeks(w: pd.DataFrame, cur: str) -> go.Figure:
+    if w.empty:
+        return empty()
+    end = w["week"] + pd.Timedelta(days=6)
+    x = [f"{a:%d.%m}–{b:%d.%m}" for a, b in zip(w["week"], end)]
+    colors = [COLORS["accent"] if f else COLORS["accent_soft"] for f in w["full"]]
+    wow = ["" if pd.isna(v) else f"{v:+.0f}%" for v in w["wow"]]
+    fig = go.Figure()
+    fig.add_bar(x=x, y=w["rev"], name="Выручка за неделю", marker_color=colors, text=wow, textposition="outside",
+                textfont={"size": 10, "color": COLORS["muted"]},
+                customdata=w[["checks", "avg_check", "days"]].fillna(0).values,
+                hovertemplate=("%{y:,.0f} " + cur + "<br>Чеков: %{customdata[0]:,.0f}"
+                               "<br>Средний чек: %{customdata[1]:,.0f} " + cur + " с НДС"
+                               "<br>Дней с продажами: %{customdata[2]}<extra></extra>"))
+    fig.add_scatter(x=x, y=w["margin"], name="Маржа, %", yaxis="y2", mode="lines+markers",
+                    line={"color": COLORS["amber"], "width": 2}, marker={"size": 6},
+                    hovertemplate="%{y:.1f}%<extra></extra>")
+    _base(fig)
+    fig.update_layout(bargap=0.3, yaxis2={"overlaying": "y", "side": "right", "showgrid": False, "ticksuffix": "%",
+                                          "rangemode": "tozero", "tickfont": {"color": COLORS["amber"]}})
+    fig.update_xaxes(type="category", tickangle=0)
+    return fig
+
+
 def top(g: pd.DataFrame, cur: str, n: int = 15) -> go.Figure:
     g = g[g["rev"] > 0].head(n)
     if g.empty:

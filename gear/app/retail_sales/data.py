@@ -70,6 +70,7 @@ def _enrich(df: pd.DataFrame) -> pd.DataFrame:
     df["ts"] = pd.to_datetime(df["ts"], utc=True).dt.tz_convert(settings.TIME_ZONE).dt.tz_localize(None)
     df["d"] = df["ts"].dt.normalize()
     df["month"] = df["d"].dt.to_period("M").dt.to_timestamp()
+    df["week"] = df["d"] - pd.to_timedelta(df["d"].dt.weekday, unit="D")      # понедельник недели
     df["wd"] = df["d"].dt.weekday
     df["hour"] = df["ts"].dt.hour
     for c in ("article_invoice", "article", "size", "name", "doc_number"):
@@ -145,6 +146,27 @@ def by_month(x: pd.DataFrame) -> pd.DataFrame:
     return g
 
 
+def by_week(x: pd.DataFrame) -> pd.DataFrame:
+    """По неделям (пн–вс): выручка, маржа, чеки, средний чек и прирост к прошлой неделе."""
+    g = x.groupby("week").agg(rev=("rev", "sum"), rev_vat=("gross", "sum"), profit=("profit", "sum"),
+                              sale=("rev_sale", "sum"), ret=("rev_ret", "sum"), cogs=("cogs", "sum"),
+                              qty=("qty_sale", "sum"), qty_ret=("qty_ret", "sum"),
+                              days=("d", "nunique"))
+    s = x.loc[x["is_sale"]]
+    g["checks"] = s.groupby("week")["doc_number"].nunique()
+    g["gross_sale"] = s.groupby("week")["gross"].sum()
+    g = g.reset_index().fillna({"checks": 0, "gross_sale": 0.0})
+    g["vat"] = g["rev_vat"] - g["rev"]
+    g["margin"] = (g["profit"] / g["rev"] * 100).where(g["rev"] != 0)
+    g["avg_check"] = (g["gross_sale"] / g["checks"]).where(g["checks"] != 0)
+    # неделя полная, если в периоде все её 7 дней; прирост — только между полными неделями
+    lo, hi = x["d"].min(), x["d"].max()
+    g["full"] = (g["week"] >= lo) & (g["week"] + pd.Timedelta(days=6) <= hi)
+    prev_full = g["full"].shift(1, fill_value=False)
+    g["wow"] = (g["rev"].pct_change() * 100).where(g["full"] & prev_full)
+    return g
+
+
 def by_day(x: pd.DataFrame) -> pd.DataFrame:
     g = x.groupby("d").agg(rev=("rev", "sum"), profit=("profit", "sum")).reset_index()
     if g.empty:
@@ -170,6 +192,7 @@ GROUP_KEYS = {
     "sku": ["article", "size"],
     "check": ["doc_number", "d"],
     "day": ["d"],
+    "week": ["week"],
     "month": ["month"],
 }
 
@@ -183,7 +206,7 @@ def grouped(x: pd.DataFrame, level: str) -> pd.DataFrame:
         cogs=("cogs", "sum"), profit=("profit", "sum"), disc=("disc", "sum"),
         checks=("doc_number", "nunique"), last=("d", "max"),
     )
-    if level in ("check", "day", "month"):
+    if level in ("check", "day", "week", "month"):
         agg.pop("name")
     if "d" in keys:
         agg.pop("last")

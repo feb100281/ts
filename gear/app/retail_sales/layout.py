@@ -86,6 +86,7 @@ MONEY = {"function": "params.value == null ? '' : Math.round(params.value).toLoc
 INT = MONEY
 PCT = {"function": "params.value == null ? '' : params.value.toFixed(1).replace('.', ',') + '%'"}
 DATE = {"function": "params.value && !isNaN(Date.parse(params.value)) ? new Date(params.value).toLocaleDateString('ru-RU') : (params.value || '')"}
+WEEK = {"function": "if (!params.value || isNaN(Date.parse(params.value))) { return params.value || ''; } const a = new Date(params.value); const b = new Date(a.getTime() + 6 * 864e5); const f = d => d.toLocaleDateString('ru-RU', {day: '2-digit', month: '2-digit'}); return f(a) + ' – ' + f(b) + '.' + b.getFullYear();"}
 MONTH = {"function": "params.value && !isNaN(Date.parse(params.value)) ? new Date(params.value).toLocaleDateString('ru-RU', {month: 'long', year: 'numeric'}) : (params.value || '')"}
 
 NUM_COL = {"type": "rightAligned", "filter": "agNumberColumnFilter", "minWidth": 110}
@@ -104,6 +105,8 @@ def column_defs(level: str, cur: str) -> list[dict]:
                    "pinned": "left", "minWidth": 110}],
         "day": [{"field": "d", "headerName": "Дата", "valueFormatter": DATE, "filter": "agDateColumnFilter",
                  "pinned": "left", "minWidth": 120}],
+        "week": [{"field": "week", "headerName": "Неделя (пн–вс)", "valueFormatter": WEEK, "pinned": "left",
+                  "minWidth": 170}],
         "month": [{"field": "month", "headerName": "Месяц", "valueFormatter": MONTH, "pinned": "left",
                    "minWidth": 120}],
     }[level]
@@ -202,7 +205,17 @@ def build():
                 html.Div(style={"display": "grid", "gridTemplateColumns": "repeat(auto-fit, minmax(520px, 1fr))",
                                 "gap": "12px", "marginBottom": "12px"}, children=[
                     panel("По месяцам", "Выручка нетто, себестоимость, возвраты и валовая маржа", "rs-months"),
-                    panel("По дням", "Выручка за день и скользящее среднее за 7 дней", "rs-days"),
+                html.Div(style={**PANEL, "minWidth": 0}, children=[
+                    dmc.Group(justify="space-between", align="flex-start", children=[
+                        dmc.Stack(gap=0, children=[
+                            dmc.Text("Динамика", fw=700, size="sm", c=COLORS["text"]),
+                            dmc.Text(id="rs-days-sub", children=" ", size="xs", c=COLORS["muted"], mb=8),
+                        ]),
+                        dmc.SegmentedControl(id="rs-gran", value="day", size="xs", data=[
+                            {"label": "Дни", "value": "day"}, {"label": "Недели", "value": "week"}]),
+                    ]),
+                    dcc.Graph(id="rs-days", config=PLOTLY_CONFIG, style={"height": "340px"}),
+                ]),
                     panel("Топ-15 моделей", "По выручке нетто; подпись — валовая маржа", "rs-top", 460),
                     panel("Когда покупают", "Средняя выручка по дню недели и часу", "rs-heat", 460),
                 ]),
