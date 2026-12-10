@@ -156,8 +156,9 @@ def build(x: pd.DataFrame, k: dict, months: pd.DataFrame, grouped: pd.DataFrame,
     if weeks is not None:
         _table(wb, mp, "По неделям", "По неделям (понедельник — воскресенье)", f"{sub} · {cur}", WEEK_COLS, weeks)
     lname = dict((g["value"], g["label"]) for g in GROUPINGS)[level]
-    _table(wb, mp, lname, f"Детализация: {lname}", f"{sub} · {cur}", _head(level) + BODY, grouped,
-           freeze=len(_head(level)))
+    if not (level == "week" and weeks is not None) and level != "month":   # недели и месяцы — уже есть свои листы
+        _table(wb, mp, lname, f"Детализация: {lname}", f"{sub} · {cur}", _head(level) + BODY, grouped,
+               freeze=len(_head(level)))
     if len(x) <= ROWS_LIMIT:
         rows = x.assign(kind_ru=x["is_sale"].map({True: "продажа", False: "возврат"}),
                         qty_s=x["qty_sale"] - x["qty_ret"]).sort_values(["d", "doc_number"])
