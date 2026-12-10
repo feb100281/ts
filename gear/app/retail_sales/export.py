@@ -22,7 +22,8 @@ def _cols(level: str) -> list[tuple[str, str, str, int]]:
     return head + [
         ("qty", "Продано, шт", "int", 11), ("qty_ret", "Возвращено, шт", "int", 11),
         ("sale", "Продажи без НДС", "money", 15), ("ret", "Возвраты без НДС", "money", 15),
-        ("rev", "Выручка нетто", "money", 15), ("cogs", "Себестоимость", "money", 15),
+        ("rev", "Выручка нетто без НДС", "money", 15), ("rev_vat", "Выручка с НДС", "money", 15),
+        ("vat", "НДС", "money", 13), ("cogs", "Себестоимость", "money", 15),
         ("profit", "Валовая прибыль", "money", 15), ("margin", "Маржа, %", "pct", 9),
         ("share", "Доля выручки, %", "pct", 9), ("disc", "Скидки", "money", 13),
         ("checks", "Чеков", "int", 8), ("last", "Последняя продажа", "date", 12),
@@ -62,7 +63,8 @@ def build(x: pd.DataFrame, k: dict, months: pd.DataFrame, grouped: pd.DataFrame,
     ws.set_column(1, 1, 18)
     ws.write(0, 0, "Розничные продажи", f["title"])
     ws.write(1, 0, sub, f["sub"])
-    rows = [("Выручка нетто (продажи − возвраты)", k["rev"], "kv"), ("Продажи", k["sale"], "kv"),
+    rows = [("Выручка нетто без НДС (продажи − возвраты)", k["rev"], "kv"),
+            ("Выручка нетто с НДС", k["rev_vat"], "kv"), ("НДС", k["vat"], "kv"), ("Продажи", k["sale"], "kv"),
             ("Возвраты", k["ret"], "kv"), ("Возвраты, % от продаж", k["ret_pct"], "kp"),
             ("Себестоимость", k["cogs"], "kv"), ("Валовая прибыль", k["profit"], "kv"),
             ("Валовая маржа, %", k["margin"], "kp"), ("Чеков", k["checks"], "kv"),
@@ -107,7 +109,8 @@ def build(x: pd.DataFrame, k: dict, months: pd.DataFrame, grouped: pd.DataFrame,
 
     mcols = [("month", "Месяц", "month", 10), ("sale", "Продажи без НДС", "money", 15),
              ("ret", "Возвраты без НДС", "money", 15), ("ret_pct", "Возвраты, %", "pct", 10),
-             ("rev", "Выручка нетто", "money", 15), ("cogs", "Себестоимость", "money", 15),
+             ("rev", "Выручка нетто без НДС", "money", 15), ("rev_vat", "Выручка с НДС", "money", 15),
+             ("vat", "НДС", "money", 13), ("cogs", "Себестоимость", "money", 15),
              ("profit", "Валовая прибыль", "money", 15), ("margin", "Маржа, %", "pct", 9),
              ("checks", "Чеков", "int", 9), ("qty", "Продано, шт", "int", 11),
              ("qty_ret", "Возвращено, шт", "int", 11)]

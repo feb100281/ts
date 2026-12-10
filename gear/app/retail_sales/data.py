@@ -5,11 +5,13 @@ from __future__ import annotations
 import time
 from datetime import date
 
+import numpy as np
 import pandas as pd
 
 from .config import CACHE_SECONDS
 
-_cache: dict = {"at": 0.0, "df": None}
+_cache: dict = {"at": 0.0, "sig": None, "df": None}
+SIG_EVERY = 20          # секунд между проверками, не появились ли новые строки
 
 SQL = """
 WITH fx AS (
@@ -19,8 +21,8 @@ WITH fx AS (
 ),
 s AS (
     SELECT r.id, r.owner_id, o.name AS company, r.kind,
-           r.doc_date AS ts, r.doc_date::DATE AS d, r.period::DATE AS period,
-           r.doc_number, r.article_invoice, r.article, r.size, r.barcode, r.name,
+           r.doc_date AS ts, r.doc_date::DATE AS d,
+           r.doc_number, r.article_invoice, r.article, r.size, r.name,
            CAST(r.qty AS DOUBLE) AS qty, CAST(r.amount AS DOUBLE) AS amount,
            CAST(r.amount_novat AS DOUBLE) AS amount_novat, CAST(r.cost_total AS DOUBLE) AS cost,
            CAST(COALESCE(r.disc_manual_sum, 0) + COALESCE(r.disc_auto_sum, 0)
@@ -33,26 +35,57 @@ FROM s ASOF LEFT JOIN fx ON s.d >= fx.d
 """
 
 
+def _signature():
+    """Число строк и последний id — дёшево, через Django; меняется при каждой загрузке файла."""
+    from django.db import connection
+    with connection.cursor() as c:
+        c.execute("SELECT count(*), COALESCE(max(id), 0) FROM sales_retailsale")
+        return tuple(c.fetchone())
+
+
 def load(force: bool = False) -> pd.DataFrame:
-    """Все строки; кэш на несколько минут, чтобы фильтры работали без запросов к базе."""
-    if not force and _cache["df"] is not None and time.time() - _cache["at"] < CACHE_SECONDS:
+    """Все строки в памяти процесса; перечитываются, только если в базе что-то изменилось."""
+    now = time.time()
+    if not force and _cache["df"] is not None and now - _cache["at"] < SIG_EVERY:
+        return _cache["df"]
+    sig = _signature()
+    if not force and _cache["df"] is not None and sig == _cache["sig"]:
+        _cache["at"] = now
         return _cache["df"]
     from conns import get_duckdb_conn_with_opt
     with get_duckdb_conn_with_opt() as con:
         df = con.execute(SQL).df()
+    _cache.update(at=now, sig=sig, df=_enrich(df))
+    return _cache["df"]
+
+
+def _enrich(df: pd.DataFrame) -> pd.DataFrame:
+    """Один раз при загрузке: знаковые суммы в AMD, даты, часы — чтобы фильтры не считали это заново."""
+    from django.conf import settings
     if df.empty:
-        df = pd.DataFrame(columns=["id", "owner_id", "company", "kind", "ts", "d", "period", "doc_number",
-                                   "article_invoice", "article", "size", "barcode", "name", "qty", "amount",
+        df = pd.DataFrame(columns=["id", "owner_id", "company", "kind", "ts", "d", "doc_number",
+                                   "article_invoice", "article", "size", "name", "qty", "amount",
                                    "amount_novat", "cost", "discount", "rate"])
     # время 1С записано как местное в часовом поясе проекта (TIME_ZONE) — возвращаем «настенное» время
-    from django.conf import settings
     df["ts"] = pd.to_datetime(df["ts"], utc=True).dt.tz_convert(settings.TIME_ZONE).dt.tz_localize(None)
     df["d"] = df["ts"].dt.normalize()
-    df["period"] = pd.to_datetime(df["period"])
-    for c in ("article_invoice", "article", "size", "barcode", "name", "doc_number"):
+    df["month"] = df["d"].dt.to_period("M").dt.to_timestamp()
+    df["wd"] = df["d"].dt.weekday
+    df["hour"] = df["ts"].dt.hour
+    for c in ("article_invoice", "article", "size", "name", "doc_number"):
         df[c] = df[c].fillna("").astype(str)
-    _cache.update(at=time.time(), df=df)
-    return df
+    sale = df["kind"].eq("sale")
+    sign = np.where(sale, 1.0, -1.0)
+    df["is_sale"] = sale
+    df["a_sale"] = np.where(sale, df["amount_novat"], 0.0)
+    df["a_ret"] = np.where(sale, 0.0, df["amount_novat"])
+    df["a_gross"] = df["amount"] * sign
+    df["a_cogs"] = df["cost"] * sign
+    df["a_disc"] = np.where(sale, df["discount"], 0.0)
+    df["qty_sale"] = np.where(sale, df["qty"], 0.0)
+    df["qty_ret"] = np.where(sale, 0.0, df["qty"])
+    df["rate"] = df["rate"].astype(float)
+    return df.sort_values("d", kind="stable").reset_index(drop=True)
 
 
 def bounds(df: pd.DataFrame) -> tuple[date | None, date | None]:
@@ -62,29 +95,20 @@ def bounds(df: pd.DataFrame) -> tuple[date | None, date | None]:
 
 
 def prepare(df: pd.DataFrame, company, d_from, d_to, currency: str) -> pd.DataFrame:
-    """Фильтр и знаковые суммы: продажи «+», возвраты «−»; деньги в выбранной валюте."""
-    x = df
+    """Срез по компании и датам; деньги в выбранной валюте (RUB — по курсу на дату чека)."""
+    mask = np.ones(len(df), dtype=bool)
     if company:
-        x = x[x["owner_id"] == int(company)]
+        mask &= (df["owner_id"] == int(company)).to_numpy()
     if d_from:
-        x = x[x["d"] >= pd.Timestamp(d_from)]
+        mask &= (df["d"] >= pd.Timestamp(d_from)).to_numpy()
     if d_to:
-        x = x[x["d"] <= pd.Timestamp(d_to)]
-    x = x.copy()
-    k = 1.0 if currency == "AMD" else x["rate"]
-    sale = x["kind"].eq("sale")
-    sign = sale.map({True: 1.0, False: -1.0})
-    x["rev_sale"] = x["amount_novat"].where(sale, 0.0) * k
-    x["rev_ret"] = x["amount_novat"].where(~sale, 0.0) * k
-    x["rev"] = x["rev_sale"] - x["rev_ret"]
-    x["gross"] = x["amount"] * sign * k
-    x["cogs"] = x["cost"] * sign * k
-    x["profit"] = x["rev"] - x["cogs"]
-    x["disc"] = x["discount"].where(sale, 0.0) * k
-    x["qty_sale"] = x["qty"].where(sale, 0.0)
-    x["qty_ret"] = x["qty"].where(~sale, 0.0)
-    x["is_sale"] = sale
-    return x
+        mask &= (df["d"] <= pd.Timestamp(d_to)).to_numpy()
+    x = df.loc[mask]
+    k = 1.0 if currency == "AMD" else x["rate"].to_numpy()
+    return x.assign(rev_sale=x["a_sale"] * k, rev_ret=x["a_ret"] * k, gross=x["a_gross"] * k,
+                    cogs=x["a_cogs"] * k, disc=x["a_disc"] * k,
+                    rev=(x["a_sale"] - x["a_ret"]) * k,
+                    profit=(x["a_sale"] - x["a_ret"] - x["a_cogs"]) * k)
 
 
 def kpis(x: pd.DataFrame) -> dict:
@@ -95,6 +119,7 @@ def kpis(x: pd.DataFrame) -> dict:
     gross_sale = s["gross"].sum()
     return {
         "rev": rev, "sale": sale, "ret": x["rev_ret"].sum(),
+        "rev_vat": x["gross"].sum(), "vat": x["gross"].sum() - rev,
         "ret_pct": x["rev_ret"].sum() / sale * 100 if sale else None,
         "cogs": x["cogs"].sum(), "profit": x["profit"].sum(),
         "margin": x["profit"].sum() / rev * 100 if rev else None,
@@ -107,16 +132,17 @@ def kpis(x: pd.DataFrame) -> dict:
 
 
 def by_month(x: pd.DataFrame) -> pd.DataFrame:
-    g = x.groupby(x["d"].dt.to_period("M")).agg(
-        sale=("rev_sale", "sum"), ret=("rev_ret", "sum"), rev=("rev", "sum"),
-        cogs=("cogs", "sum"), profit=("profit", "sum"),
-        checks=("doc_number", lambda s: s[x.loc[s.index, "is_sale"]].nunique()),
-        qty=("qty_sale", "sum"), qty_ret=("qty_ret", "sum"),
-    ).reset_index()
-    g["month"] = g["d"].dt.to_timestamp()
+    g = x.groupby("month").agg(sale=("rev_sale", "sum"), ret=("rev_ret", "sum"), rev=("rev", "sum"),
+                               rev_vat=("gross", "sum"),
+                               cogs=("cogs", "sum"), profit=("profit", "sum"),
+                               qty=("qty_sale", "sum"), qty_ret=("qty_ret", "sum"))
+    g["checks"] = x.loc[x["is_sale"]].groupby("month")["doc_number"].nunique()
+    g = g.reset_index()
+    g["vat"] = g["rev_vat"] - g["rev"]
+    g["checks"] = g["checks"].fillna(0)
     g["margin"] = (g["profit"] / g["rev"] * 100).where(g["rev"] != 0)
     g["ret_pct"] = (g["ret"] / g["sale"] * 100).where(g["sale"] != 0)
-    return g.drop(columns="d")
+    return g
 
 
 def by_day(x: pd.DataFrame) -> pd.DataFrame:
@@ -131,12 +157,11 @@ def by_day(x: pd.DataFrame) -> pd.DataFrame:
 
 def heat(x: pd.DataFrame) -> pd.DataFrame:
     """Выручка по дням недели и часам: среднее за один такой день."""
-    s = x[x["is_sale"]]
+    s = x.loc[x["is_sale"]]
     if s.empty:
         return pd.DataFrame()
-    days = s.groupby(s["d"].dt.weekday)["d"].nunique()
-    p = s.pivot_table(index=s["d"].dt.weekday, columns=s["ts"].dt.hour, values="rev",
-                      aggfunc="sum", fill_value=0.0)
+    days = s.groupby("wd")["d"].nunique()
+    p = s.pivot_table(index="wd", columns="hour", values="rev", aggfunc="sum", fill_value=0.0)
     return p.div(days, axis=0)
 
 
@@ -150,12 +175,11 @@ GROUP_KEYS = {
 
 
 def grouped(x: pd.DataFrame, level: str) -> pd.DataFrame:
-    x = x.assign(month=x["d"].dt.to_period("M").dt.to_timestamp())
     keys = GROUP_KEYS.get(level, GROUP_KEYS["model"])
     agg = dict(
-        name=("name", lambda s: s.mode().iat[0] if len(s) else ""),
+        name=("name", "first"),
         qty=("qty_sale", "sum"), qty_ret=("qty_ret", "sum"),
-        sale=("rev_sale", "sum"), ret=("rev_ret", "sum"), rev=("rev", "sum"),
+        sale=("rev_sale", "sum"), ret=("rev_ret", "sum"), rev=("rev", "sum"), rev_vat=("gross", "sum"),
         cogs=("cogs", "sum"), profit=("profit", "sum"), disc=("disc", "sum"),
         checks=("doc_number", "nunique"), last=("d", "max"),
     )
@@ -163,10 +187,10 @@ def grouped(x: pd.DataFrame, level: str) -> pd.DataFrame:
         agg.pop("name")
     if "d" in keys:
         agg.pop("last")
-    g = x.groupby(keys, dropna=False).agg(**agg).reset_index()
+    g = x.groupby(keys, sort=False, observed=True).agg(**agg).reset_index()
     total = g["rev"].sum()
+    g["vat"] = g["rev_vat"] - g["rev"]
     g["margin"] = (g["profit"] / g["rev"] * 100).where(g["rev"] != 0)
     g["share"] = (g["rev"] / total * 100) if total else 0.0
     g["ret_pct"] = (g["ret"] / g["sale"] * 100).where(g["sale"] != 0)
-    g["avg_price"] = (g["sale"] / g["qty"]).where(g["qty"] != 0)
     return g.sort_values("rev", ascending=False)

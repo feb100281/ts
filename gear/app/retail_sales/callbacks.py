@@ -33,6 +33,8 @@ def _pct(v) -> str:
 
 def _rows(df: pd.DataFrame) -> list[dict]:
     out = df.copy()
+    num = out.select_dtypes("number").columns
+    out[num] = out[num].round(2)
     for c in ("d", "last", "month"):
         if c in out:
             out[c] = out[c].dt.strftime("%Y-%m-%d")
@@ -86,6 +88,11 @@ def register(app):
     for k in ("rev", "profit", "cogs", "checks", "qty", "ret"):
         kpi_out += [Output(f"rs-kpi-{k}", "children"), Output(f"rs-kpi-{k}-sub", "children")]
 
+    def _slice(company, dates, cur):
+        df = data.load()
+        d1, d2 = (list(dates) + [None, None])[:2] if dates else (None, None)
+        return df, d1, d2, data.prepare(df, company, d1, d2, cur)
+
     @app.callback(
         *kpi_out,
         Output("rs-subtitle", "children"),
@@ -93,6 +100,35 @@ def register(app):
         Output("rs-days", "figure"),
         Output("rs-top", "figure"),
         Output("rs-heat", "figure"),
+        Input("rs-company", "value"),
+        Input("rs-dates", "value"),
+        Input("rs-currency", "value"),
+        Input("rs-version", "data"),
+    )
+    def summary(company, dates, cur, _v):
+        df, d1, d2, x = _slice(company, dates, cur)
+        k = data.kpis(x)
+        kp = [
+            _money(k["rev"], cur), f"С НДС {_money(k['rev_vat'], cur)} · НДС {_money(k['vat'], cur)}",
+            _money(k["profit"], cur), f"Валовая маржа {_pct(k['margin'])}",
+            _money(k["cogs"], cur), "Себестоимость проданного за вычетом возвратов",
+            _n(k["checks"]), f"Средний чек {_money(k['avg_check'], cur)} с НДС",
+            _n(k["qty"]), f"В чеке в среднем {_n(k['upt'], 1)} шт",
+            _money(k["ret"], cur), f"{_pct(k['ret_pct'])} от продаж {_money(k['sale'], cur)} · скидки {_pct(k['disc_pct'])}",
+        ]
+        lo, hi = data.bounds(df)
+        if hi is None:
+            sub = "Продажи ещё не загружены — загрузите файл 1С в админке «Розничные продажи»"
+        elif x.empty:
+            sub = (f"{_period_text(d1, d2)} · нет данных за этот период: продажи загружены "
+                   f"с {lo:%d.%m.%Y} по {hi:%d.%m.%Y}")
+        else:
+            sub = f"{_period_text(d1, d2)} · суммы без НДС, если не указано иное · загружено по {hi:%d.%m.%Y}"
+        model = data.grouped(x, "model")
+        return (*kp, sub, charts.months(data.by_month(x), cur), charts.days(data.by_day(x), cur),
+                charts.top(model, cur), charts.heatmap(data.heat(x), cur))
+
+    @app.callback(
         Output("rs-grid", "rowData"),
         Output("rs-grid", "columnDefs"),
         Output("rs-grid", "dashGridOptions"),
@@ -100,40 +136,37 @@ def register(app):
         Input("rs-dates", "value"),
         Input("rs-currency", "value"),
         Input("rs-group", "value"),
-        Input("rs-search", "value"),
         Input("rs-version", "data"),
         State("rs-grid", "dashGridOptions"),
     )
-    def update(company, dates, cur, level, search, _v, grid_opts):
-        df = data.load()
-        d1, d2 = (list(dates) + [None, None])[:2] if dates else (None, None)
-        x = data.prepare(df, company, d1, d2, cur)
-        k = data.kpis(x)
-        m = data.by_month(x)
+    def grid(company, dates, cur, level, _v, grid_opts):
+        _df, _d1, _d2, x = _slice(company, dates, cur)
         g = data.grouped(x, level)
-        model = g if level == "model" else data.grouped(x, "model")
-        kp = [
-            _money(k["rev"], cur), f"Продажи {_money(k['sale'], cur)}",
-            _money(k["profit"], cur), f"Валовая маржа {_pct(k['margin'])}",
-            _money(k["cogs"], cur), "Себестоимость проданного за вычетом возвратов",
-            _n(k["checks"]), f"Средний чек {_money(k['avg_check'], cur)} с НДС",
-            _n(k["qty"]), f"В чеке в среднем {_n(k['upt'], 1)} шт",
-            _money(k["ret"], cur), f"{_pct(k['ret_pct'])} от продаж · скидки {_pct(k['disc_pct'])}",
-        ]
-        last = data.bounds(df)[1]
-        sub = (f"{_period_text(d1, d2)} · без НДС · данные по {last:%d.%m.%Y}" if last
-               else "Продажи ещё не загружены")
-        total = {"rev": g["rev"].sum(), "sale": g["sale"].sum(), "ret": g["ret"].sum(), "cogs": g["cogs"].sum(),
+        total = {"rev": g["rev"].sum(), "rev_vat": g["rev_vat"].sum(), "vat": g["vat"].sum(), "sale": g["sale"].sum(), "ret": g["ret"].sum(), "cogs": g["cogs"].sum(),
                  "profit": g["profit"].sum(), "qty": g["qty"].sum(), "qty_ret": g["qty_ret"].sum(),
                  "disc": g["disc"].sum(), "share": 100.0 if len(g) else None,
                  "margin": (g["profit"].sum() / g["rev"].sum() * 100) if g["rev"].sum() else None,
                  "checks": int(x.loc[x["is_sale"], "doc_number"].nunique())}
         first = {"model": "article_invoice", "sku": "article", "check": "doc_number", "day": "d", "month": "month"}
-        total[first[level]] = "Итого"
+        total[first[level]] = f"Итого · {len(g):,} строк".replace(",", " ")
         opts = dict(grid_opts or {})
-        opts.update(quickFilterText=search or "", pinnedBottomRowData=[total])
-        return (*kp, sub, charts.months(m, cur), charts.days(data.by_day(x), cur), charts.top(model, cur),
-                charts.heatmap(data.heat(x), cur), _rows(g), column_defs(level, cur), opts)
+        opts["pinnedBottomRowData"] = [{k: (round(float(v), 2) if isinstance(v, (int, float)) and k != "checks"
+                                            else v) for k, v in total.items()}]
+        return _rows(g), column_defs(level, cur), opts
+
+    # поиск — прямо в браузере, без запроса к серверу
+    app.clientside_callback(
+        """
+        function(value) {
+            if (window.dash_ag_grid && dash_ag_grid.getApi) {
+                try { dash_ag_grid.getApi('rs-grid').setGridOption('quickFilterText', value || ''); } catch (e) {}
+            }
+            return window.dash_clientside.no_update;
+        }
+        """,
+        Output("rs-search-sink", "data"),
+        Input("rs-search", "value"),
+    )
 
     @app.callback(
         Output("rs-download", "data"),

@@ -118,6 +118,9 @@ def column_defs(level: str, cur: str) -> list[dict]:
         {"field": "qty_ret", "headerName": "Возврат, шт", "valueFormatter": INT, **NUM_COL},
         {"field": "rev", "headerName": f"Выручка нетто, {cur}", "valueFormatter": MONEY, **NUM_COL,
          "sort": "desc", "minWidth": 140, "cellStyle": {"fontWeight": 600}},
+        {"field": "rev_vat", "headerName": f"Выручка с НДС, {cur}", "valueFormatter": MONEY, **NUM_COL,
+         "minWidth": 140},
+        {"field": "vat", "headerName": f"НДС, {cur}", "valueFormatter": MONEY, **NUM_COL},
         {"field": "share", "headerName": "Доля, %", "valueFormatter": PCT, **NUM_COL, "minWidth": 90},
         {"field": "ret", "headerName": f"Возвраты, {cur}", "valueFormatter": MONEY, **NUM_COL},
         {"field": "cogs", "headerName": f"Себестоимость, {cur}", "valueFormatter": MONEY, **NUM_COL,
@@ -147,7 +150,7 @@ def grid_section():
                 dmc.SegmentedControl(id="rs-group", value="model", data=GROUPINGS, size="xs"),
                 dmc.TextInput(id="rs-search", placeholder="Поиск: модель, артикул, название, чек…", size="xs",
                               w=300, leftSection=DashIconify(icon="solar:magnifer-linear", width=14),
-                              debounce=300),
+                              debounce=150),
             ]),
         ]),
         dag.AgGrid(
@@ -170,6 +173,7 @@ def build():
         children=html.Div(style={"minHeight": "100vh", "backgroundColor": COLORS["page"], "padding": "18px 22px 40px",
                                  "fontFamily": FONT}, children=[
             dcc.Store(id="rs-version", data=0),
+            dcc.Store(id="rs-search-sink"),
             dcc.Download(id="rs-download"),
             header(),
             dcc.Loading(type="dot", color=COLORS["accent"], delay_show=300, children=html.Div(children=[

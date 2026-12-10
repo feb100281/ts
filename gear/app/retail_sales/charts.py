@@ -14,7 +14,7 @@ def _base(fig: go.Figure, height: int = 340, legend: bool = True) -> go.Figure:
         margin={"l": 8, "r": 8, "t": 8, "b": 8}, hovermode="x unified", separators=", ",
         showlegend=legend,
         legend={"orientation": "h", "y": 1.08, "x": 0, "font": {"size": 11}, "bgcolor": "rgba(0,0,0,0)"},
-        hoverlabel={"font": {"family": FONT, "size": 12}, "bgcolor": COLORS["white"],
+        hoverlabel={"font": {"family": FONT, "size": 12, "color": COLORS["text"]}, "bgcolor": COLORS["white"],
                     "bordercolor": COLORS["border"]},
     )
     fig.update_xaxes(showgrid=False, linecolor=COLORS["border"], tickfont={"color": COLORS["muted"]})
@@ -97,15 +97,18 @@ def heatmap(p: pd.DataFrame, cur: str) -> go.Figure:
     if p.empty:
         return empty(height=460)
     p = p.reindex(index=range(7), fill_value=0.0)
-    hours = [h for h in range(24) if h in p.columns and p[h].sum() > 0]
+    active = [h for h in p.columns if p[h].sum() > p.values.sum() * 0.002]   # часы работы магазина
+    hours = list(range(min(active), max(active) + 1)) if active else list(p.columns)
     p = p.reindex(columns=hours, fill_value=0.0)
     fig = go.Figure(go.Heatmap(
-        z=p.values, x=[f"{h:02d}:00" for h in hours], y=WEEKDAYS, xgap=2, ygap=2,
+        z=p.values, x=[f"{h}:00" for h in hours], y=WEEKDAYS, xgap=2, ygap=2,
         colorscale=[[0, "#F3F8F6"], [0.35, "#A8CFC1"], [0.7, "#3C7A67"], [1, "#1F4A3E"]],
         hovertemplate="%{y}, %{x}<br>В среднем: %{z:,.0f} " + cur + "<extra></extra>",
+        hoverlabel={"bgcolor": COLORS["white"], "font": {"color": COLORS["text"]}},
         colorbar={"thickness": 10, "outlinewidth": 0, "tickformat": "~s", "tickfont": {"size": 10}},
     ))
     _base(fig, height=460, legend=False)
     fig.update_layout(hovermode="closest")
     fig.update_yaxes(autorange="reversed", gridcolor="rgba(0,0,0,0)", tickformat="")
+    fig.update_xaxes(tickangle=0, type="category")
     return fig
