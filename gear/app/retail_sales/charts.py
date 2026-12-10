@@ -19,7 +19,7 @@ def _base(fig: go.Figure, height: int = 340, legend: bool = True) -> go.Figure:
     )
     fig.update_xaxes(showgrid=False, linecolor=COLORS["border"], tickfont={"color": COLORS["muted"]})
     fig.update_yaxes(gridcolor=COLORS["grid"], zeroline=False, tickfont={"color": COLORS["muted"]},
-                     tickformat="~s")
+                     tickformat=",.0f")
     return fig
 
 
@@ -42,20 +42,19 @@ def months(m: pd.DataFrame, cur: str) -> go.Figure:
     x = [_mlabel(t) for t in m["month"]]
     fig = go.Figure()
     gp = m["rev"] - m["cogs"]
-    rev_txt = [f"{v / 1e6:.1f}M" if abs(v) >= 1e6 else f"{v / 1e3:.0f}K" for v in m["rev"]]
-    cd = m[["rev"]].assign(c=m["cogs"], g=gp).values
-    hover = ("Выручка нетто: %{customdata[0]:,.0f} " + cur + "<br>Себестоимость: %{customdata[1]:,.0f} " + cur
-             + "<br>Валовая прибыль: %{customdata[2]:,.0f} " + cur + "<extra></extra>")
+    rev_txt = [f"{v / 1e6:.1f} млн".replace(".", ",") if abs(v) >= 1e6 else f"{v / 1e3:.0f} тыс" for v in m["rev"]]
     fig.add_bar(x=x, y=m["cogs"], name="Себестоимость", marker_color=COLORS["cost"],
-                customdata=cd, hovertemplate=hover)
-    fig.add_bar(x=x, y=gp, name="Валовая прибыль", marker_color=COLORS["accent"],
-                customdata=cd, hovertemplate=hover, text=rev_txt, textposition="outside",
+                hovertemplate="Себестоимость: %{y:,.0f} " + cur + "<extra></extra>")
+    fig.add_bar(x=x, y=gp, name="Валовая прибыль", marker_color=COLORS["accent"], customdata=m["rev"],
+                hovertemplate=("Валовая прибыль: %{y:,.0f} " + cur
+                               + "<br><b>Выручка нетто: %{customdata:,.0f} " + cur + "</b><extra></extra>"),
+                text=rev_txt, textposition="outside",
                 textfont={"size": 10, "color": COLORS["muted"]}, cliponaxis=False)
     fig.add_bar(x=x, y=-m["ret"], name="Возвраты", marker_color=COLORS["returns"],
-                hovertemplate="%{y:,.0f} " + cur + "<extra></extra>")
+                hovertemplate="Возвраты: %{y:,.0f} " + cur + "<extra></extra>")
     fig.add_scatter(x=x, y=m["margin"], name="Маржа, %", yaxis="y2", mode="lines+markers",
                     line={"color": COLORS["amber"], "width": 2}, marker={"size": 7},
-                    hovertemplate="%{y:.1f}%<extra></extra>")
+                    hovertemplate="Маржа: %{y:.1f}%<extra></extra>")
     _base(fig)
     fig.update_layout(barmode="relative", bargap=0.35,
                       yaxis2={"overlaying": "y", "side": "right", "showgrid": False, "ticksuffix": "%",
@@ -69,10 +68,10 @@ def days(d: pd.DataFrame, cur: str) -> go.Figure:
     fig = go.Figure()
     fig.add_bar(x=d["d"], y=d["rev"], name="Выручка за день", marker_color=COLORS["accent_soft"],
                 marker_line={"color": COLORS["accent_2"], "width": 0.6},
-                hovertemplate="%{y:,.0f} " + cur + "<extra></extra>")
+                hovertemplate="Выручка: %{y:,.0f} " + cur + "<extra></extra>")
     fig.add_scatter(x=d["d"], y=d["ma7"], name="Среднее за 7 дней", mode="lines",
                     line={"color": COLORS["accent"], "width": 2.4},
-                    hovertemplate="%{y:,.0f} " + cur + "<extra></extra>")
+                    hovertemplate="Среднее за 7 дней: %{y:,.0f} " + cur + "<extra></extra>")
     _base(fig)
     fig.update_xaxes(tickformat="%d.%m")
     return fig
@@ -89,12 +88,12 @@ def weeks(w: pd.DataFrame, cur: str) -> go.Figure:
     fig.add_bar(x=x, y=w["rev"], name="Выручка за неделю", marker_color=colors, text=wow, textposition="outside",
                 textfont={"size": 10, "color": COLORS["muted"]},
                 customdata=w[["checks", "avg_check", "days"]].fillna(0).values,
-                hovertemplate=("%{y:,.0f} " + cur + "<br>Чеков: %{customdata[0]:,.0f}"
+                hovertemplate=("Выручка: %{y:,.0f} " + cur + "<br>Чеков: %{customdata[0]:,.0f}"
                                "<br>Средний чек: %{customdata[1]:,.0f} " + cur + " с НДС"
                                "<br>Дней с продажами: %{customdata[2]}<extra></extra>"))
     fig.add_scatter(x=x, y=w["margin"], name="Маржа, %", yaxis="y2", mode="lines+markers",
                     line={"color": COLORS["amber"], "width": 2}, marker={"size": 6},
-                    hovertemplate="%{y:.1f}%<extra></extra>")
+                    hovertemplate="Маржа: %{y:.1f}%<extra></extra>")
     _base(fig)
     fig.update_layout(bargap=0.3, yaxis2={"overlaying": "y", "side": "right", "showgrid": False, "ticksuffix": "%",
                                           "rangemode": "tozero", "tickfont": {"color": COLORS["amber"]}})
@@ -119,7 +118,7 @@ def top(g: pd.DataFrame, cur: str, n: int = 15) -> go.Figure:
     _base(fig, height=460, legend=False)
     fig.update_layout(hovermode="closest", bargap=0.28)
     fig.update_yaxes(tickfont={"size": 11, "color": COLORS["text"]}, gridcolor="rgba(0,0,0,0)")
-    fig.update_xaxes(showgrid=True, gridcolor=COLORS["grid"], tickformat="~s")
+    fig.update_xaxes(showgrid=True, gridcolor=COLORS["grid"], tickformat=",.0f")
     return fig
 
 
@@ -135,7 +134,7 @@ def heatmap(p: pd.DataFrame, cur: str) -> go.Figure:
         colorscale=[[0, "#F3F8F6"], [0.35, "#A8CFC1"], [0.7, "#3C7A67"], [1, "#1F4A3E"]],
         hovertemplate="%{y}, %{x}<br>В среднем: %{z:,.0f} " + cur + "<extra></extra>",
         hoverlabel={"bgcolor": COLORS["white"], "font": {"color": COLORS["text"]}},
-        colorbar={"thickness": 10, "outlinewidth": 0, "tickformat": "~s", "tickfont": {"size": 10}},
+        colorbar={"thickness": 10, "outlinewidth": 0, "tickformat": ",.0f", "tickfont": {"size": 10}},
     ))
     _base(fig, height=460, legend=False)
     fig.update_layout(hovermode="closest")

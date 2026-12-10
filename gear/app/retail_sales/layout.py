@@ -82,7 +82,7 @@ def header():
     ])
 
 
-MONEY = {"function": "params.value == null ? '' : new Intl.NumberFormat('ru-RU').format(params.value)"}
+MONEY = {"function": "params.value == null ? '' : d3.format(',.0f')(params.value).replace(/,/g, '\u00a0')"}
 INT = MONEY
 PCT = {"function": "params.value == null ? '' : params.value.toFixed(1).replace('.', ',') + '%'"}
 def LABEL(field: str) -> dict:
