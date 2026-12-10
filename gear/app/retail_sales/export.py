@@ -10,6 +10,7 @@ import pandas as pd
 from .config import GROUPINGS
 
 FMT_DATE, FMT_MONTH, FMT_INT = "DD.MM.YYYY", "MM.YYYY", "#,##0"
+ROWS_LIMIT = 20_000          # больше — лист «Строки» не строим: файл собирался бы минутами
 
 
 def _head(level: str) -> list[tuple[str, str, str]]:
@@ -144,15 +145,23 @@ def build(x: pd.DataFrame, k: dict, months: pd.DataFrame, grouped: pd.DataFrame,
     sub = f"{meta['company']} · {meta['period']} · сформировано {datetime.now():%d.%m.%Y %H:%M}"
     wb = Workbook()
     _summary(wb, mp, k, sub, cur)
+    if len(x) > ROWS_LIMIT:
+        from openpyxl.styles import Font
+        ws = wb["Сводка"]
+        c = ws.cell(row=ws.max_row + 2, column=2,
+                    value=f"Строк за период {len(x):,} — лист «Строки» не включён (только до {ROWS_LIMIT:,}). "
+                          f"Для построчной выгрузки выберите период короче.".replace(",", " "))
+        c.font = Font(name=mp.FONT, size=9, italic=True, color=mp.MUTED)
     _table(wb, mp, "По месяцам", "По месяцам", f"{sub} · {cur}", MONTH_COLS, months)
     if weeks is not None:
         _table(wb, mp, "По неделям", "По неделям (понедельник — воскресенье)", f"{sub} · {cur}", WEEK_COLS, weeks)
     lname = dict((g["value"], g["label"]) for g in GROUPINGS)[level]
     _table(wb, mp, lname, f"Детализация: {lname}", f"{sub} · {cur}", _head(level) + BODY, grouped,
            freeze=len(_head(level)))
-    rows = x.assign(kind_ru=x["is_sale"].map({True: "продажа", False: "возврат"}),
-                    qty_s=x["qty_sale"] - x["qty_ret"]).sort_values(["d", "doc_number"])
-    _table(wb, mp, "Строки", "Все строки за период", f"{sub} · {cur}", ROW_COLS, rows, freeze=2)
+    if len(x) <= ROWS_LIMIT:
+        rows = x.assign(kind_ru=x["is_sale"].map({True: "продажа", False: "возврат"}),
+                        qty_s=x["qty_sale"] - x["qty_ret"]).sort_values(["d", "doc_number"])
+        _table(wb, mp, "Строки", "Все строки за период", f"{sub} · {cur}", ROW_COLS, rows, freeze=2)
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()

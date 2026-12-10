@@ -82,12 +82,18 @@ def header():
     ])
 
 
-MONEY = {"function": "params.value == null ? '' : Math.round(params.value).toLocaleString('ru-RU')"}
+MONEY = {"function": "params.value == null ? '' : new Intl.NumberFormat('ru-RU').format(params.value)"}
 INT = MONEY
 PCT = {"function": "params.value == null ? '' : params.value.toFixed(1).replace('.', ',') + '%'"}
-DATE = {"function": "params.value && !isNaN(Date.parse(params.value)) ? new Date(params.value).toLocaleDateString('ru-RU') : (params.value || '')"}
-WEEK = {"function": "params.value && !isNaN(Date.parse(params.value)) ? new Date(params.value).toLocaleDateString('ru-RU', {day: '2-digit', month: '2-digit'}) + ' – ' + new Date(Date.parse(params.value) + 6 * 864e5).toLocaleDateString('ru-RU') : (params.value || '')"}
-MONTH = {"function": "params.value && !isNaN(Date.parse(params.value)) ? new Date(params.value).toLocaleDateString('ru-RU', {month: 'long', year: 'numeric'}) : (params.value || '')"}
+def LABEL(field: str) -> dict:
+    """Готовая подпись с сервера (поле <field>_label); значение и сортировка — по дате."""
+    return {"function": f"params.data && params.data.{field}_label ? params.data.{field}_label : (params.value || '')"}
+
+
+def DATECOL(field: str, header: str, **kw) -> dict:
+    return {"field": field, "headerName": header, "valueFormatter": LABEL(field),
+            "filter": "agTextColumnFilter",
+            "filterValueGetter": {"function": f"params.data ? params.data.{field}_label : ''"}, **kw}
 
 NUM_COL = {"type": "rightAligned", "filter": "agNumberColumnFilter", "minWidth": 110}
 
@@ -101,15 +107,11 @@ def column_defs(level: str, cur: str) -> list[dict]:
                 {"field": "size", "headerName": "Размер", "pinned": "left", "width": 90},
                 {"field": "name", "headerName": "Наименование", "minWidth": 260, "flex": 2, "tooltipField": "name"}],
         "check": [{"field": "doc_number", "headerName": "Чек", "pinned": "left", "minWidth": 140},
-                  {"field": "d", "headerName": "Дата", "valueFormatter": DATE, "filter": "agDateColumnFilter",
-                   "pinned": "left", "minWidth": 110}],
-        "day": [{"field": "d", "headerName": "Дата", "valueFormatter": DATE, "filter": "agDateColumnFilter",
-                 "pinned": "left", "minWidth": 120}],
-        "week": [{"field": "week", "headerName": "Неделя (пн–вс)", "valueFormatter": WEEK, "pinned": "left",
-                  "filter": "agDateColumnFilter", "minWidth": 190},
+                  DATECOL("d", "Дата", pinned="left", minWidth=110)],
+        "day": [DATECOL("d", "Дата", pinned="left", minWidth=120)],
+        "week": [DATECOL("week", "Неделя (пн–вс)", pinned="left", minWidth=190),
                  {"field": "week_no", "headerName": "№ недели", "pinned": "left", "minWidth": 110}],
-        "month": [{"field": "month", "headerName": "Месяц", "valueFormatter": MONTH, "pinned": "left",
-                   "minWidth": 120}],
+        "month": [DATECOL("month", "Месяц", pinned="left", minWidth=130)],
     }[level]
     margin_style = {"styleConditions": [
         {"condition": "params.value != null && params.value < 0",
@@ -141,8 +143,7 @@ def column_defs(level: str, cur: str) -> list[dict]:
         for c in body:
             c.pop("sort", None)
     if level in ("model", "sku"):
-        body.append({"field": "last", "headerName": "Последняя продажа", "valueFormatter": DATE,
-                     "filter": "agDateColumnFilter", "minWidth": 130})
+        body.append(DATECOL("last", "Последняя продажа", minWidth=130))
     return head + body
 
 

@@ -31,10 +31,24 @@ def _pct(v) -> str:
     return "—" if v is None or pd.isna(v) else f"{_n(v, 1)}%"
 
 
+MONEY_COLS = ("rev", "rev_vat", "vat", "sale", "ret", "cogs", "profit", "disc", "qty", "qty_ret")
+MONTHS_FULL = ["январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь",
+               "октябрь", "ноябрь", "декабрь"]
+
+
 def _rows(df: pd.DataFrame) -> list[dict]:
     out = df.copy()
     num = out.select_dtypes("number").columns
-    out[num] = out[num].round(2)
+    out[num] = out[num].round(1)
+    money = [m for m in MONEY_COLS if m in out]
+    out[money] = out[money].round(0)
+    if "week" in out and "week_label" not in out:
+        out["week_label"] = data.week_label(out["week"])[0]
+    if "month" in out:
+        out["month_label"] = [f"{MONTHS_FULL[t.month - 1]} {t.year}" for t in out["month"]]
+    for c in ("d", "last"):
+        if c in out:
+            out[f"{c}_label"] = out[c].dt.strftime("%d.%m.%Y")
     for c in ("d", "last", "month", "week"):
         if c in out:
             out[c] = out[c].dt.strftime("%Y-%m-%d")
@@ -167,8 +181,9 @@ def register(app):
                  "month": "month"}
         total[first[level]] = f"Итого · {len(g):,} строк".replace(",", " ")
         opts = dict(grid_opts or {})
-        opts["pinnedBottomRowData"] = [{k: (round(float(v), 2) if isinstance(v, (int, float)) and k != "checks"
-                                            else v) for k, v in total.items()}]
+        opts["pinnedBottomRowData"] = [{k: ((round(float(v)) if k in MONEY_COLS else round(float(v), 1))
+                                            if isinstance(v, (int, float)) and k != "checks" else v)
+                                        for k, v in total.items()}]
         return _rows(g), column_defs(level, cur), opts
 
     # поиск — прямо в браузере, без запроса к серверу
