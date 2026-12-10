@@ -716,6 +716,10 @@ class Bot:
             except Exception as e:
                 print(f"[bot sales] сводка → {a.tg_id}: {e}", flush=True)
             time.sleep(0.1)
+        if not sent:                                         # Telegram недоступен — повтор через час
+            print(f"[bot sales] сводка за {day:%d.%m.%Y} не доставлена никому, повтор через час",
+                  flush=True)
+            return
         self.digest_done = today
         try:
             mark.write_text(today)
