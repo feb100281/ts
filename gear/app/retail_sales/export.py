@@ -18,7 +18,7 @@ def _head(level: str) -> list[tuple[str, str, str]]:
         "sku": [("article", "Артикул", "text"), ("size", "Размер", "text"), ("name", "Наименование", "text")],
         "check": [("doc_number", "Чек", "text"), ("d", "Дата", "date")],
         "day": [("d", "Дата", "date")],
-        "week": [("week", "Неделя с (пн)", "date"), ("week_no", "№ недели", "text")],
+        "week": [("week_label", "Неделя (пн–вс)", "text"), ("week_no", "№ недели", "text")],
         "month": [("month", "Месяц", "month")],
     }[level]
 
@@ -41,7 +41,8 @@ MONTH_COLS = [
 ]
 
 WEEK_COLS = [
-    ("week", "Неделя с (пн)", "date"), ("days", "Дней с продажами", "int"), ("rev", "Выручка нетто без НДС", "money"),
+    ("week_label", "Неделя (пн–вс)", "text"), ("week_no", "№ недели", "text"),
+    ("days", "Дней с продажами", "int"), ("rev", "Выручка нетто без НДС", "money"),
     ("rev_vat", "Выручка с НДС", "money"), ("vat", "НДС", "money"), ("wow", "К прошлой неделе, %", "pct"),
     ("cogs", "Себестоимость", "money"), ("profit", "Валовая прибыль", "money"), ("margin", "Маржа, %", "pct"),
     ("checks", "Чеков", "int"), ("avg_check", "Средний чек с НДС", "money"), ("qty", "Продано, шт", "qty"),

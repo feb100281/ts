@@ -136,6 +136,10 @@ def column_defs(level: str, cur: str) -> list[dict]:
         {"field": "disc", "headerName": f"Скидки, {cur}", "valueFormatter": MONEY, **NUM_COL},
         {"field": "checks", "headerName": "Чеков", "valueFormatter": INT, **NUM_COL, "minWidth": 90},
     ]
+    if level in ("day", "week", "month"):              # время — по порядку, остальное — по выручке
+        head[0]["sort"] = "asc"
+        for c in body:
+            c.pop("sort", None)
     if level in ("model", "sku"):
         body.append({"field": "last", "headerName": "Последняя продажа", "valueFormatter": DATE,
                      "filter": "agDateColumnFilter", "minWidth": 130})

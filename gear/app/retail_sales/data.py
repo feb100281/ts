@@ -146,6 +146,14 @@ def by_month(x: pd.DataFrame) -> pd.DataFrame:
     return g
 
 
+def week_label(week: pd.Series) -> tuple[list[str], list[str]]:
+    """«02.11 – 08.11.2026» и «45 нед. 2026» для понедельников недель."""
+    iso = week.dt.isocalendar()
+    labels = [f"{a:%d.%m} – {a + pd.Timedelta(days=6):%d.%m.%Y}" for a in week]
+    numbers = [f"{w} нед. {y}" for w, y in zip(iso["week"], iso["year"])]
+    return labels, numbers
+
+
 def by_week(x: pd.DataFrame) -> pd.DataFrame:
     """По неделям (пн–вс): выручка, маржа, чеки, средний чек и прирост к прошлой неделе."""
     g = x.groupby("week").agg(rev=("rev", "sum"), rev_vat=("gross", "sum"), profit=("profit", "sum"),
@@ -164,6 +172,7 @@ def by_week(x: pd.DataFrame) -> pd.DataFrame:
     g["full"] = (g["week"] >= lo) & (g["week"] + pd.Timedelta(days=6) <= hi)
     prev_full = g["full"].shift(1, fill_value=False)
     g["wow"] = (g["rev"].pct_change() * 100).where(g["full"] & prev_full)
+    g["week_label"], g["week_no"] = week_label(g["week"])
     return g
 
 
@@ -212,11 +221,12 @@ def grouped(x: pd.DataFrame, level: str) -> pd.DataFrame:
         agg.pop("last")
     g = x.groupby(keys, sort=False, observed=True).agg(**agg).reset_index()
     if level == "week":
-        iso = g["week"].dt.isocalendar()
-        g["week_no"] = [f"{w} нед. {y}" for w, y in zip(iso["week"], iso["year"])]
+        g["week_label"], g["week_no"] = week_label(g["week"])
     total = g["rev"].sum()
     g["vat"] = g["rev_vat"] - g["rev"]
     g["margin"] = (g["profit"] / g["rev"] * 100).where(g["rev"] != 0)
     g["share"] = (g["rev"] / total * 100) if total else 0.0
     g["ret_pct"] = (g["ret"] / g["sale"] * 100).where(g["sale"] != 0)
+    if level in ("day", "week", "month"):                 # время — по порядку, остальное — по выручке
+        return g.sort_values(keys[0])
     return g.sort_values("rev", ascending=False)
