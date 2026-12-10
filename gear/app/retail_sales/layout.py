@@ -94,14 +94,14 @@ NUM_COL = {"type": "rightAligned", "filter": "agNumberColumnFilter", "minWidth":
 def column_defs(level: str, cur: str) -> list[dict]:
     head = {
         "model": [{"field": "article_invoice", "headerName": "Модель", "pinned": "left", "minWidth": 110},
-                  {"field": "name", "headerName": "Наименование", "minWidth": 280, "flex": 2,
+                  {"field": "name", "headerName": "Наименование", "pinned": "left", "width": 300,
                    "tooltipField": "name"}],
         "sku": [{"field": "article", "headerName": "Артикул", "pinned": "left", "minWidth": 120},
-                {"field": "size", "headerName": "Размер", "minWidth": 80},
+                {"field": "size", "headerName": "Размер", "pinned": "left", "width": 90},
                 {"field": "name", "headerName": "Наименование", "minWidth": 260, "flex": 2, "tooltipField": "name"}],
         "check": [{"field": "doc_number", "headerName": "Чек", "pinned": "left", "minWidth": 140},
                   {"field": "d", "headerName": "Дата", "valueFormatter": DATE, "filter": "agDateColumnFilter",
-                   "minWidth": 110}],
+                   "pinned": "left", "minWidth": 110}],
         "day": [{"field": "d", "headerName": "Дата", "valueFormatter": DATE, "filter": "agDateColumnFilter",
                  "pinned": "left", "minWidth": 120}],
         "month": [{"field": "month", "headerName": "Месяц", "valueFormatter": MONTH, "pinned": "left",
@@ -143,7 +143,8 @@ def grid_section():
         dmc.Group(justify="space-between", align="flex-end", mb=10, children=[
             dmc.Stack(gap=0, children=[
                 dmc.Text("Детализация", fw=700, size="sm"),
-                dmc.Text("Сортировка — по клику на заголовок; фильтр — в меню колонки; поиск — по всем колонкам",
+                dmc.Text("Клик по заголовку — сортировка (Shift — по нескольким); строка под заголовком — фильтр "
+                         "по колонке; поиск справа — по всем колонкам. Ключевые колонки закреплены слева.",
                          size="xs", c=COLORS["muted"]),
             ]),
             dmc.Group(gap=10, children=[
@@ -155,14 +156,32 @@ def grid_section():
         ]),
         dag.AgGrid(
             id="rs-grid", rowData=[], columnDefs=column_defs("model", "AMD"),
-            defaultColDef={"sortable": True, "resizable": True, "filter": True, "floatingFilter": False,
-                           "minWidth": 90, "suppressHeaderMenuButton": False, "wrapHeaderText": True,
-                           "autoHeaderHeight": True},
-            dashGridOptions={"pagination": True, "paginationPageSize": 50,
-                             "paginationPageSizeSelector": [25, 50, 100, 500], "animateRows": False,
-                             "enableCellTextSelection": True, "rowHeight": 36, "tooltipShowDelay": 300,
-                             "pinnedBottomRowData": []},
-            className="ag-theme-quartz", style={"height": "600px", "width": "100%"},
+            defaultColDef={"sortable": True, "resizable": True, "filter": True, "floatingFilter": True,
+                           "minWidth": 90, "wrapHeaderText": True, "autoHeaderHeight": True,
+                           "suppressHeaderMenuButton": False},
+            getRowStyle={"styleConditions": [
+                {"condition": "params.node.rowPinned",
+                 "style": {"backgroundColor": COLORS["accent_soft"], "fontWeight": 700,
+                           "borderTop": f"2px solid {COLORS['accent']}"}},
+            ]},
+            dashGridOptions={"pagination": True, "paginationPageSize": 100,
+                             "paginationPageSizeSelector": [50, 100, 500, 1000], "animateRows": False,
+                             "enableCellTextSelection": True, "ensureDomOrder": True, "rowHeight": 34,
+                             "headerHeight": 40, "floatingFiltersHeight": 34, "tooltipShowDelay": 300,
+                             "suppressDragLeaveHidesColumns": True, "pinnedBottomRowData": []},
+            className="ag-theme-quartz",
+            style={"height": "640px", "width": "100%",
+                   "--ag-font-family": FONT, "--ag-font-size": "13px",
+                   "--ag-header-background-color": COLORS["accent_bg"],
+                   "--ag-header-foreground-color": COLORS["dark"],
+                   "--ag-odd-row-background-color": "#F7F9F8",
+                   "--ag-row-hover-color": "#EAF3EF",
+                   "--ag-range-selection-border-color": COLORS["accent"],
+                   "--ag-active-color": COLORS["accent"],
+                   "--ag-border-color": COLORS["border"],
+                   "--ag-row-border-color": COLORS["grid"],
+                   "--ag-wrapper-border-radius": "0px",
+                   "--ag-pinned-column-border": f"2px solid {COLORS['border']}"},
         ),
     ])
 

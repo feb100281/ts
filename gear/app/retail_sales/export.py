@@ -1,5 +1,5 @@
 # gear/app/retail_sales/export.py
-"""Отчёт по розничным продажам в Excel: сводка, месяцы, выбранная группировка, строки."""
+"""Отчёт по розничным продажам в Excel — в оформлении управленческого пакета."""
 from __future__ import annotations
 
 import io
@@ -7,124 +7,140 @@ from datetime import datetime
 
 import pandas as pd
 
-from .config import COLORS, GROUPINGS
+from .config import GROUPINGS
+
+FMT_DATE, FMT_MONTH, FMT_INT = "DD.MM.YYYY", "MM.YYYY", "#,##0"
 
 
-def _cols(level: str) -> list[tuple[str, str, str, int]]:
-    head = {
-        "model": [("article_invoice", "Модель", "text", 14), ("name", "Наименование", "wrap", 46)],
-        "sku": [("article", "Артикул", "text", 14), ("size", "Размер", "text", 8),
-                ("name", "Наименование", "wrap", 44)],
-        "check": [("doc_number", "Чек", "text", 16), ("d", "Дата", "date", 11)],
-        "day": [("d", "Дата", "date", 11)],
-        "month": [("month", "Месяц", "month", 10)],
+def _head(level: str) -> list[tuple[str, str, str]]:
+    return {
+        "model": [("article_invoice", "Модель", "text"), ("name", "Наименование", "text")],
+        "sku": [("article", "Артикул", "text"), ("size", "Размер", "text"), ("name", "Наименование", "text")],
+        "check": [("doc_number", "Чек", "text"), ("d", "Дата", "date")],
+        "day": [("d", "Дата", "date")],
+        "month": [("month", "Месяц", "month")],
     }[level]
-    return head + [
-        ("qty", "Продано, шт", "int", 11), ("qty_ret", "Возвращено, шт", "int", 11),
-        ("sale", "Продажи без НДС", "money", 15), ("ret", "Возвраты без НДС", "money", 15),
-        ("rev", "Выручка нетто без НДС", "money", 15), ("rev_vat", "Выручка с НДС", "money", 15),
-        ("vat", "НДС", "money", 13), ("cogs", "Себестоимость", "money", 15),
-        ("profit", "Валовая прибыль", "money", 15), ("margin", "Маржа, %", "pct", 9),
-        ("share", "Доля выручки, %", "pct", 9), ("disc", "Скидки", "money", 13),
-        ("checks", "Чеков", "int", 8), ("last", "Последняя продажа", "date", 12),
+
+
+BODY = [
+    ("qty", "Продано, шт", "qty"), ("qty_ret", "Возвращено, шт", "qty"),
+    ("sale", "Продажи без НДС", "money"), ("ret", "Возвраты без НДС", "money"),
+    ("rev", "Выручка нетто без НДС", "money"), ("rev_vat", "Выручка с НДС", "money"), ("vat", "НДС", "money"),
+    ("cogs", "Себестоимость", "money"), ("profit", "Валовая прибыль", "money"), ("margin", "Маржа, %", "pct"),
+    ("share", "Доля выручки, %", "pct"), ("disc", "Скидки и бонусы", "money"), ("checks", "Чеков", "int"),
+    ("last", "Последняя продажа", "date"),
+]
+
+MONTH_COLS = [
+    ("month", "Месяц", "month"), ("sale", "Продажи без НДС", "money"), ("ret", "Возвраты без НДС", "money"),
+    ("ret_pct", "Возвраты, %", "pct"), ("rev", "Выручка нетто без НДС", "money"),
+    ("rev_vat", "Выручка с НДС", "money"), ("vat", "НДС", "money"), ("cogs", "Себестоимость", "money"),
+    ("profit", "Валовая прибыль", "money"), ("margin", "Маржа, %", "pct"), ("checks", "Чеков", "int"),
+    ("qty", "Продано, шт", "qty"), ("qty_ret", "Возвращено, шт", "qty"),
+]
+
+ROW_COLS = [
+    ("d", "Дата", "date"), ("doc_number", "Документ", "text"), ("kind_ru", "Вид", "text"),
+    ("article_invoice", "Модель", "text"), ("article", "Артикул", "text"), ("size", "Размер", "text"),
+    ("name", "Наименование", "text"), ("qty_s", "Кол-во, шт", "qty"), ("rev", "Выручка без НДС", "money"),
+    ("gross", "Выручка с НДС", "money"), ("cogs", "Себестоимость", "money"),
+    ("profit", "Валовая прибыль", "money"), ("disc", "Скидка", "money"),
+]
+
+
+def _fmt(mp, kind):
+    return {"money": mp.FMT_MONEY, "qty": mp.FMT_QTY, "pct": mp.FMT_PCT, "int": FMT_INT,
+            "date": FMT_DATE, "month": FMT_MONTH}.get(kind)
+
+
+def _rows(df: pd.DataFrame, cols) -> list[list]:
+    out = []
+    for rec in df[[c[0] for c in cols]].itertuples(index=False):
+        row = []
+        for (_k, _h, kind), v in zip(cols, rec):
+            if v is None or (not isinstance(v, str) and pd.isna(v)):
+                row.append(None)
+            elif kind in ("date", "month"):
+                row.append(pd.Timestamp(v).to_pydatetime())
+            elif kind in ("money", "qty", "pct", "int"):
+                row.append(float(v))
+            else:
+                row.append(str(v))
+        out.append(row)
+    return out
+
+
+def _table(wb, mp, name, title, subtitle, cols, df, freeze=1):
+    from gear.app.daily_sales.assistant.excel import _write_table
+    cols = [c for c in cols if c[0] in df.columns]
+    ws = wb.create_sheet(name[:31])
+    formats = {i: _fmt(mp, kind) for i, (_k, _h, kind) in enumerate(cols) if _fmt(mp, kind)}
+    _write_table(ws, mp, title, subtitle, f"Строк: {len(df):,}".replace(",", " "), [c[1] for c in cols],
+                 _rows(df, cols), totals=True, freeze_cols=freeze, col_formats=formats, header_max=16)
+    return ws
+
+
+def _summary(wb, mp, k: dict, subtitle: str, cur: str):
+    from openpyxl.styles import Alignment, Font
+    ws = wb.active
+    ws.title = "Сводка"
+    mp.sheet_setup(ws, landscape=False)
+    mp.title_band(ws, "Розничные продажи", subtitle, 4, extra=f"Суммы в {cur}", show_back=False)
+    ws.column_dimensions["A"].width = 2
+    ws.column_dimensions["B"].width = 44
+    ws.column_dimensions["C"].width = 22
+    f_sec = Font(name=mp.FONT, size=9, bold=True, color="FFFFFF")
+    f_lbl = Font(name=mp.FONT, size=9, color=mp.TEXT)
+    f_val = Font(name=mp.FONT, size=10, bold=True, color=mp.TEXT)
+    blocks = [
+        ("ВЫРУЧКА", [("Выручка нетто без НДС (продажи − возвраты)", k["rev"], mp.FMT_MONEY),
+                     ("Выручка нетто с НДС", k["rev_vat"], mp.FMT_MONEY),
+                     ("НДС", k["vat"], mp.FMT_MONEY),
+                     ("Продажи без НДС", k["sale"], mp.FMT_MONEY),
+                     ("Возвраты без НДС", k["ret"], mp.FMT_MONEY),
+                     ("Возвраты, % от продаж", k["ret_pct"], mp.FMT_PCT)]),
+        ("ПРИБЫЛЬНОСТЬ", [("Себестоимость", k["cogs"], mp.FMT_MONEY),
+                          ("Валовая прибыль", k["profit"], mp.FMT_MONEY),
+                          ("Валовая маржа, %", k["margin"], mp.FMT_PCT),
+                          ("Скидки и бонусы", k["disc"], mp.FMT_MONEY),
+                          ("Скидки, % от цены", k["disc_pct"], mp.FMT_PCT)]),
+        ("ПОКУПАТЕЛИ", [("Чеков", k["checks"], FMT_INT),
+                        ("Средний чек с НДС", k["avg_check"], mp.FMT_MONEY),
+                        ("Товаров в чеке, шт", k["upt"], "#,##0.0"),
+                        ("Продано нетто, шт", k["qty"], mp.FMT_QTY)]),
     ]
+    r = 7
+    for title, items in blocks:
+        for col in (2, 3):
+            mp.write(ws, r, col, title if col == 2 else None, font=f_sec, fillc=mp.NAVY, align="left", indent=1)
+        ws.row_dimensions[r].height = 20
+        r += 1
+        for lbl, v, fmt in items:
+            mp.write(ws, r, 2, lbl, font=f_lbl, border=mp.B_BOTTOM, align="left", indent=1)
+            c = mp.write(ws, r, 3, None if v is None or pd.isna(v) else float(v), font=f_val, fmt=fmt,
+                         border=mp.B_BOTTOM)
+            c.alignment = Alignment(horizontal="right", vertical="center")
+            ws.row_dimensions[r].height = 18
+            r += 1
+        r += 1
 
 
 def build(x: pd.DataFrame, k: dict, months: pd.DataFrame, grouped: pd.DataFrame, level: str,
           meta: dict) -> bytes:
-    import xlsxwriter
+    from openpyxl import Workbook
+    from gear.management.commands import mp
 
-    buf = io.BytesIO()
-    wb = xlsxwriter.Workbook(buf, {"nan_inf_to_errors": True, "remove_timezone": True})
-    base = {"font_name": "Arial", "font_size": 9, "valign": "top"}
-    line = {"bottom": 1, "bottom_color": "#E5E7EB"}
-    F = lambda **o: wb.add_format({**base, **o})
-    f = {
-        "title": F(font_size=15, bold=True, font_color=COLORS["dark"]),
-        "sub": F(font_color=COLORS["muted"]),
-        "hdr": F(bold=True, font_color="#FFFFFF", bg_color=COLORS["accent"], text_wrap=True, align="center",
-                 valign="vcenter", border=1, border_color=COLORS["accent"]),
-        "text": F(**line), "wrap": F(**line, text_wrap=True),
-        "int": F(**line, num_format="# ##0"), "money": F(**line, num_format="# ##0"),
-        "pct": F(**line, num_format="0.0"), "date": F(**line, num_format="dd.mm.yyyy", align="center"),
-        "month": F(**line, num_format="mm.yyyy", align="center"),
-        "kl": F(bold=True, font_color=COLORS["muted"], **line),
-        "kv": F(bold=True, font_size=11, num_format="# ##0", **line),
-        "kp": F(bold=True, font_size=11, num_format="0.0\" %\"", **line),
-        "tot_l": F(bold=True, top=1), "tot": F(bold=True, top=1, num_format="# ##0"),
-    }
     cur = meta["currency"]
-    sub = (f"{meta['company']} · {meta['period']} · суммы в {cur}, без НДС · "
-           f"сформировано {datetime.now():%d.%m.%Y %H:%M}")
-
-    ws = wb.add_worksheet("Сводка")
-    ws.hide_gridlines(2)
-    ws.set_column(0, 0, 34)
-    ws.set_column(1, 1, 18)
-    ws.write(0, 0, "Розничные продажи", f["title"])
-    ws.write(1, 0, sub, f["sub"])
-    rows = [("Выручка нетто без НДС (продажи − возвраты)", k["rev"], "kv"),
-            ("Выручка нетто с НДС", k["rev_vat"], "kv"), ("НДС", k["vat"], "kv"), ("Продажи", k["sale"], "kv"),
-            ("Возвраты", k["ret"], "kv"), ("Возвраты, % от продаж", k["ret_pct"], "kp"),
-            ("Себестоимость", k["cogs"], "kv"), ("Валовая прибыль", k["profit"], "kv"),
-            ("Валовая маржа, %", k["margin"], "kp"), ("Чеков", k["checks"], "kv"),
-            ("Средний чек (с НДС)", k["avg_check"], "kv"), ("Товаров в чеке, шт", k["upt"], "kp"),
-            ("Продано нетто, шт", k["qty"], "kv"), ("Скидки и бонусы", k["disc"], "kv"),
-            ("Скидки, % от цены", k["disc_pct"], "kp")]
-    for i, (lbl, v, fmt) in enumerate(rows, start=3):
-        ws.write(i, 0, lbl, f["kl"])
-        if v is None or pd.isna(v):
-            ws.write_blank(i, 1, None, f[fmt])
-        else:
-            ws.write_number(i, 1, float(v), f[fmt])
-
-    def table(name, title, cols, df, total=True, freeze=1):
-        cols = [c for c in cols if c[0] in df.columns]
-        ws = wb.add_worksheet(name)
-        ws.write(0, 0, title, f["title"])
-        ws.write(1, 0, sub, f["sub"])
-        r0 = 3
-        for j, (_k, h, _t, w) in enumerate(cols):
-            ws.write(r0, j, h, f["hdr"])
-            ws.set_column(j, j, w)
-        ws.set_row(r0, 32)
-        for i, row in enumerate(df[[c[0] for c in cols]].itertuples(index=False), start=r0 + 1):
-            for j, ((_k, _h, t, _w), v) in enumerate(zip(cols, row)):
-                if v is None or (not isinstance(v, str) and pd.isna(v)):
-                    ws.write_blank(i, j, None, f["text"])
-                elif t in ("date", "month"):
-                    ws.write_datetime(i, j, pd.Timestamp(v).to_pydatetime(), f[t])
-                elif t in ("int", "money", "pct"):
-                    ws.write_number(i, j, float(v), f[t])
-                else:
-                    ws.write(i, j, str(v), f[t])
-        last = r0 + len(df)
-        if total and len(df):
-            ws.write(last + 1, 0, "Итого", f["tot_l"])
-            for j, (key, _h, t, _w) in enumerate(cols):
-                if t in ("int", "money") and key not in ("checks",):
-                    ws.write_number(last + 1, j, float(df[key].sum()), f["tot"])
-        ws.autofilter(r0, 0, max(last, r0), len(cols) - 1)
-        ws.freeze_panes(r0 + 1, freeze)
-
-    mcols = [("month", "Месяц", "month", 10), ("sale", "Продажи без НДС", "money", 15),
-             ("ret", "Возвраты без НДС", "money", 15), ("ret_pct", "Возвраты, %", "pct", 10),
-             ("rev", "Выручка нетто без НДС", "money", 15), ("rev_vat", "Выручка с НДС", "money", 15),
-             ("vat", "НДС", "money", 13), ("cogs", "Себестоимость", "money", 15),
-             ("profit", "Валовая прибыль", "money", 15), ("margin", "Маржа, %", "pct", 9),
-             ("checks", "Чеков", "int", 9), ("qty", "Продано, шт", "int", 11),
-             ("qty_ret", "Возвращено, шт", "int", 11)]
-    table("По месяцам", "По месяцам", mcols, months)
+    sub = f"{meta['company']} · {meta['period']} · сформировано {datetime.now():%d.%m.%Y %H:%M}"
+    wb = Workbook()
+    _summary(wb, mp, k, sub, cur)
+    _table(wb, mp, "По месяцам", "По месяцам", f"{sub} · {cur}", MONTH_COLS, months)
     lname = dict((g["value"], g["label"]) for g in GROUPINGS)[level]
-    table(lname[:31], f"По группировке: {lname}", _cols(level), grouped, freeze=2)
-
-    rcols = [("d", "Дата", "date", 11), ("doc_number", "Документ", "text", 15), ("kind_ru", "Вид", "text", 9),
-             ("article_invoice", "Модель", "text", 12), ("article", "Артикул", "text", 13),
-             ("size", "Размер", "text", 8), ("name", "Наименование", "wrap", 44), ("qty_s", "Кол-во", "int", 8),
-             ("rev", "Выручка без НДС", "money", 14), ("cogs", "Себестоимость", "money", 14),
-             ("profit", "Валовая прибыль", "money", 14), ("disc", "Скидка", "money", 11)]
-    r = x.assign(kind_ru=x["is_sale"].map({True: "продажа", False: "возврат"}),
-                 qty_s=x["qty_sale"] - x["qty_ret"]).sort_values(["d", "doc_number"])
-    table("Строки", "Все строки за период", rcols, r, freeze=2)
-    wb.close()
+    _table(wb, mp, lname, f"Детализация: {lname}", f"{sub} · {cur}", _head(level) + BODY, grouped,
+           freeze=len(_head(level)))
+    rows = x.assign(kind_ru=x["is_sale"].map({True: "продажа", False: "возврат"}),
+                    qty_s=x["qty_sale"] - x["qty_ret"]).sort_values(["d", "doc_number"])
+    _table(wb, mp, "Строки", "Все строки за период", f"{sub} · {cur}", ROW_COLS, rows, freeze=2)
+    buf = io.BytesIO()
+    wb.save(buf)
     return buf.getvalue()
