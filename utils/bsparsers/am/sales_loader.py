@@ -1,8 +1,12 @@
-"""Загрузка продаж и возвратов из 1С (Армения) в sales.RetailSale. Месяц из файла заменяется целиком."""
+"""Загрузка продаж и возвратов из 1С (Армения) в sales.RetailSale.
+
+Заменяются только дни, которые есть в файле (с первого по последний): месячный файл заменяет месяц,
+дневной — один день, остальные дни месяца не трогаются.
+"""
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from django.db import transaction
@@ -47,8 +51,12 @@ def load_sales(path, owner: Owners | None = None, log=print, force: bool = False
         disc_manual_pct=r.disc_manual_pct, disc_manual_sum=r.disc_manual_sum, disc_auto_pct=r.disc_auto_pct,
         disc_auto_sum=r.disc_auto_sum, bonus_sum=r.bonus_sum, row_key=r.key, source_file=path.name[:255], source_sha1=digest,
     ) for r in f.rows]
+    d1 = min(r.doc_date for r in f.rows).date()
+    d2 = max(r.doc_date for r in f.rows).date()
+    since = _aware(datetime.combine(d1, datetime.min.time()))
+    until = _aware(datetime.combine(d2 + timedelta(days=1), datetime.min.time()))
     with transaction.atomic():
-        removed, _ = RetailSale.objects.filter(owner=owner, period__in=months).delete()
+        removed, _ = RetailSale.objects.filter(owner=owner, doc_date__gte=since, doc_date__lt=until).delete()
         RetailSale.objects.bulk_create(objs, batch_size=1000)
     for m in months:
         s = [o for o in objs if o.period == m]
@@ -57,5 +65,5 @@ def load_sales(path, owner: Owners | None = None, log=print, force: bool = False
         cost = sum(o.cost_total for o in s if o.kind == "sale") - sum(o.cost_total for o in s if o.kind == "return")
         log(f"{owner.name} {m:%m.%Y}: продажи без НДС {sale:,.2f}, возвраты {ret:,.2f}, "
             f"нетто {sale - ret:,.2f}, себестоимость {cost:,.2f}, строк {len(s)}")
-    log(f"  заменено строк: {removed} → {len(objs)}")
+    log(f"  период файла {d1:%d.%m.%Y}–{d2:%d.%m.%Y}, заменено строк: {removed} → {len(objs)}")
     return {"owner_id": owner.id, "rows": len(objs), "removed": removed, "months": months}
