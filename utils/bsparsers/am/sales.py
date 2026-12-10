@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
@@ -77,17 +78,29 @@ class SalesFile:
         return sum((getattr(r, attr) for r in self.rows if r.kind == kind), ZERO)
 
 
+_US_DT = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp][Mm])?)?$")
+
+
 def _dt(v) -> datetime | None:
     if v is None or v == "":
         return None
     if isinstance(v, datetime):
         return v
     s = str(v).strip()
-    # 1С: «01.11.2026 10:46:10»; выгрузка с американской локалью: «11/1/2026 10:46:10 AM»
-    for fmt in ("%d.%m.%Y %H:%M:%S", "%d.%m.%Y %H:%M", "%d.%m.%Y",
-                "%m/%d/%Y %I:%M:%S %p", "%m/%d/%Y %I:%M %p", "%m/%d/%Y %H:%M:%S", "%m/%d/%Y"):
+    for fmt in ("%d.%m.%Y %H:%M:%S", "%d.%m.%Y %H:%M", "%d.%m.%Y"):
         try:
             return datetime.strptime(s, fmt)
+        except ValueError:
+            pass
+    # выгрузка с американской локалью: «11/1/2026 10:46:10 AM» — без strptime %p, он зависит от локали
+    m = _US_DT.match(s)
+    if m:
+        mo, dd, yy, hh, mi, ss, ap = m.groups()
+        h = int(hh or 0)
+        if ap:
+            h = h % 12 + (12 if ap.upper() == "PM" else 0)
+        try:
+            return datetime(int(yy), int(mo), int(dd), h, int(mi or 0), int(ss or 0))
         except ValueError:
             pass
     raise SalesError(f"не дата: {v!r}")
