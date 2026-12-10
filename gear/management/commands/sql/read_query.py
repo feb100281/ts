@@ -17,28 +17,48 @@ def read_sql(name: str) -> str:
 
 
 def ensure_pl_src(con) -> bool:
-    """Временное представление pl_src: pl_for_csv + зарплата по начислению из ЗУП.
+    """Временное представление pl_src: pl_for_csv + зарплата по начислению.
 
-    Без файлов data/zup/*.parquet — просто pl_for_csv (кассовый метод).
+    РФ — из ЗУП (data/zup/*.parquet), прочие компании — из расчётных ведомостей в базе
+    (payroll_pl_all, только при выборе компании через ScopedCon). За месяц компании с ведомостью
+    оплата труда 550100 из банка заменяется начислением; без ведомости — кассовый метод.
     Возвращает True, если данные ЗУП подключены.
     """
     from django.conf import settings
     zup = Path(settings.BASE_DIR) / "data" / "zup"
-    # ЗУП — зарплата Трендсеттер РФ: в пакете без РФ не подключается
     from . import scope as _scope
-    with_ru = _scope.has_ru(getattr(con, "scope", _scope.DEFAULT))
-    # payroll.parquet (с 2026) и payroll_2025.parquet (разовая загрузка) читаются вместе
-    if with_ru and list(zup.glob("payroll*.parquet")) and list(zup.glob("contributions*.parquet")):
-        try:
-            con.execute(read_sql("pl_src.txt")
-                        .replace("{payroll}", str(zup / "payroll*.parquet").replace("'", "''"))
-                        .replace("{contrib}", str(zup / "contributions*.parquet").replace("'", "''")))
-            return True
-        except Exception as e:
-            print(f"[pl_src] ЗУП не подключён, кассовый метод: {type(e).__name__}: {e}",
-                  flush=True)
-    con.execute("CREATE OR REPLACE TEMP VIEW pl_src AS SELECT * FROM pg.public.pl_for_csv")
+    key = getattr(con, "scope", None)
+    with_ru = _scope.has_ru(key or _scope.DEFAULT)
+    with_zup = bool(with_ru and list(zup.glob("payroll*.parquet")) and list(zup.glob("contributions*.parquet")))
+    with_pay = key is not None                     # без выбора компании — только РФ, как раньше
+
+    def build(zup_on: bool):
+        sql = read_sql("pl_src.txt")
+        if zup_on:
+            sql = (sql.replace("{payroll}", str(zup / "payroll*.parquet").replace("'", "''"))
+                      .replace("{contrib}", str(zup / "contributions*.parquet").replace("'", "''")))
+        sql = _section(sql, "ZUP", zup_on)
+        sql = _section(sql, "PAY", with_pay)
+        con.execute(sql)
+
+    try:
+        build(with_zup)
+        return with_zup
+    except Exception as e:
+        print(f"[pl_src] начисление не подключено, кассовый метод: {type(e).__name__}: {e}", flush=True)
+    try:
+        build(False)
+    except Exception as e:
+        print(f"[pl_src] ведомости не подключены: {type(e).__name__}: {e}", flush=True)
+        con.execute("CREATE OR REPLACE TEMP VIEW pl_src AS SELECT * FROM pg.public.pl_for_csv")
     return False
+
+
+def _section(sql: str, tag: str, keep: bool) -> str:
+    """Блоки между «-- <tag>{» и «-- }<tag>» оставляются или вырезаются."""
+    import re
+    pat = re.compile(rf"--\s*{tag}\{{\n(.*?)--\s*\}}{tag}\n", re.S)
+    return pat.sub(lambda m: m.group(1) if keep else "", sql)
 
 
 base = read_sql("base.txt")

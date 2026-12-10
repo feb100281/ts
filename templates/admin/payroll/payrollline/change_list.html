@@ -1,0 +1,41 @@
+{% extends "admin/change_list.html" %}
+{% load humanize %}
+{% block content_title %}
+<h1>Расчётные ведомости</h1>
+<div style="display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start;margin:8px 0 16px">
+  <form method="post" action="{% url 'admin:payroll_payrollline_upload' %}" enctype="multipart/form-data"
+        style="padding:12px 14px;border:1px solid #e5e7eb;border-radius:10px;background:#f9fafb">
+    {% csrf_token %}
+    <div style="font-weight:600;margin-bottom:6px">Загрузить расчётную ведомость</div>
+    <div style="font-size:12px;color:#6b7280;margin-bottom:8px">Месяц компании из файла заменяется целиком. Можно выбрать несколько файлов. Потом — шестерёнка, чтобы обновился P&amp;L.</div>
+    <select name="owner" required style="margin-bottom:8px">
+      <option value="">— компания —</option>
+      {% for o in pr_owners %}<option value="{{ o.id }}">{{ o.name }}</option>{% endfor %}
+    </select><br>
+    <input type="file" name="files" accept=".xls,.xlsx" multiple required>
+    <div style="margin-top:8px"><input type="submit" class="button default" value="Загрузить"></div>
+  </form>
+  <div>
+  {% if pr_new %}
+    <div style="padding:10px 12px;border:1px solid #f59e0b;background:#fffbeb;border-radius:10px;margin-bottom:10px;font-size:13px">
+      <b>Новых сотрудников: {{ pr_new }}</b> — их нет в справочнике.
+      <a href="?employee__isnull=True">Показать строки</a>, отметить и выбрать действие
+      «Создать сотрудников…», либо открыть строку и привязать к существующему сотруднику.
+    </div>
+  {% endif %}
+  {% if pr_months %}
+  <table style="font-size:12px">
+    <thead><tr><th>Компания</th><th>Месяц</th><th style="text-align:right">Начислено</th>
+      <th style="text-align:right">Подоходный / НДФЛ</th><th style="text-align:right">Сотрудников</th><th style="text-align:right">Новых</th></tr></thead>
+    <tbody>{% for m in pr_months %}
+      <tr><td>{{ m.owner__name }}</td><td>{{ m.period|date:"m.Y" }}</td>
+        <td style="text-align:right">{{ m.accrued|floatformat:0|intcomma }}</td>
+        <td style="text-align:right">{{ m.tax|floatformat:0|intcomma }}</td>
+        <td style="text-align:right">{{ m.rows }}</td>
+        <td style="text-align:right">{% if m.new %}<b style="color:#b45309">{{ m.new }}</b>{% else %}—{% endif %}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {% endif %}
+  </div>
+</div>
+{% endblock %}

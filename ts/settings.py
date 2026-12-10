@@ -87,6 +87,7 @@ INSTALLED_APPS = [
     "reports",    
     "app_deliveries",
     "gear",
+    "payroll",
     "django_plotly_dash.apps.DjangoPlotlyDashConfig",
     "django.contrib.humanize",
     "django.contrib.admin",
@@ -429,6 +430,9 @@ JAZZMIN_SETTINGS = {
         "gear.Loans": "fa-solid fa-hand-holding-dollar",
         "gear.ManPack": "fa-solid fa-briefcase",
         "gear.RetailSales": "fa-solid fa-store",
+        "payroll": "fa-solid fa-money-check-dollar",
+        "payroll.Employee": "fa-solid fa-id-badge",
+        "payroll.PayrollLine": "fa-solid fa-file-invoice-dollar",
         
         # --- ОТЧЕТЫ / ПРЕЗЕНТАЦИИ ---
         "reports": "fa-solid fa-chart-area",

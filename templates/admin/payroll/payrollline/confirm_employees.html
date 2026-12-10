@@ -1,0 +1,21 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<div style="max-width:860px">
+  <p style="font-size:15px">Будут созданы сотрудники в справочнике и к ним привязаны все их строки ведомостей.
+  Проверьте ФИО — его можно поправить потом в карточке сотрудника.</p>
+  <table style="width:100%;margin:12px 0">
+    <thead><tr><th>Компания</th><th>ФИО</th><th>В ведомости</th><th>Должность</th><th>Таб. №</th></tr></thead>
+    <tbody>{% for r in rows %}
+      <tr><td>{{ r.owner }}</td><td><b>{{ r.name_ru }}</b></td><td>{{ r.name_orig }}</td>
+          <td>{{ r.position_ru }}</td><td>{{ r.tab_no }}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  <form method="post">{% csrf_token %}
+    {% for id in selected %}<input type="hidden" name="{{ action_checkbox_name }}" value="{{ id }}">{% endfor %}
+    <input type="hidden" name="action" value="{{ action }}">
+    <input type="hidden" name="confirm" value="yes">
+    <input type="submit" class="button default" value="Да, создать {{ rows|length }}">
+    <a href="" class="button cancel-link" style="margin-left:10px">Отмена</a>
+  </form>
+</div>
+{% endblock %}

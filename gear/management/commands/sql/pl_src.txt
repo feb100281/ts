@@ -1,20 +1,20 @@
 -- ============================================================
 -- ИСТОЧНИК УЧЁТНЫХ РАСХОДОВ ДЛЯ P&L (pl_src)
 --
--- pl_for_csv (кассовый метод) + зарплата по начислению из ЗУП:
--- за месяцы, по которым есть расчётная ведомость ЗУП, оплата
--- труда (550100) из банка заменяется начислением; НДФЛ и
--- страховые взносы добавляются статьями в ту же группу
--- «Расходы на персонал». Месяцы без
--- ведомости остаются кассовыми. Подбор персонала и прочее — как было.
---
--- {payroll}, {contrib} — пути к data/zup/*.parquet (команда zup_payroll).
+-- pl_for_csv (кассовый метод) + зарплата по начислению:
+--   ZUP — РФ, расчётная ведомость и взносы из 1С:ЗУП (data/zup/*.parquet);
+--   PAY — прочие компании, расчётные ведомости из базы (payroll_pl_all).
+-- За месяц компании с ведомостью оплата труда (550100) из банка
+-- заменяется начислением; месяцы без ведомости остаются кассовыми.
+-- Блоки ZUP и PAY (между метками-комментариями) включает read_query.ensure_pl_src.
 -- Используется в opex.txt, pivot_pl.txt, pl_notes.txt.
 -- ============================================================
 
 CREATE OR REPLACE TEMP VIEW pl_src AS
 
-WITH zup_pay AS (
+WITH
+-- ZUP{
+zup_pay AS (
     SELECT * FROM read_parquet('{payroll}', union_by_name = true)
 ),
 
@@ -25,7 +25,6 @@ zup_con AS (
 zup_months AS (
     SELECT DISTINCT period::DATE AS m FROM zup_pay
 ),
-
 acc AS (
     SELECT
         COALESCE(MIN(account_name), '610000 Накладные расходы') AS account_name,
@@ -34,20 +33,6 @@ acc AS (
     FROM pg.public.pl_for_csv
     WHERE STARTS_WITH(account_name, '610000')
 ),
-
-cash AS (
-    SELECT *
-    FROM pg.public.pl_for_csv p
-    WHERE NOT (
-        STARTS_WITH(p.account_name, '610000')
-        AND STARTS_WITH(COALESCE(p.cost_item, ''), '550100')
-        AND DATE_TRUNC('month', p.date_from)::DATE IN (SELECT m FROM zup_months)
-        -- ведомость ЗУП заменяет только зарплату РФ
-        AND p.company_id IN (SELECT id FROM pg.public.corporate_owners
-                             WHERE report_group = 'Трендсеттер РФ')
-    )
-),
-
 accrual AS (
     SELECT
         z.period::DATE AS date_from,
@@ -92,9 +77,46 @@ accrual AS (
         'ЗУП: проверка расчёта взносов'
     FROM zup_con c, acc a
     WHERE c.amount <> 0
+),
+-- }ZUP
+-- PAY{
+pay AS (
+    SELECT * FROM pg.public.payroll_pl_all
+),
+
+pay_months AS (
+    SELECT DISTINCT company_id, DATE_TRUNC('month', date_from)::DATE AS m FROM pay
+),
+-- }PAY
+cash AS (
+    SELECT *
+    FROM pg.public.pl_for_csv p
+    WHERE NOT (
+        STARTS_WITH(p.account_name, '610000')
+        AND STARTS_WITH(COALESCE(p.cost_item, ''), '550100')
+        AND (FALSE
+-- ZUP{
+            OR (DATE_TRUNC('month', p.date_from)::DATE IN (SELECT m FROM zup_months)
+                -- ведомость ЗУП заменяет только зарплату РФ
+                AND p.company_id IN (SELECT id FROM pg.public.corporate_owners
+                                     WHERE report_group = 'Трендсеттер РФ'))
+-- }ZUP
+-- PAY{
+            OR EXISTS (SELECT 1 FROM pay_months pm
+                       WHERE pm.company_id = p.company_id
+                         AND pm.m = DATE_TRUNC('month', p.date_from)::DATE)
+-- }PAY
+        )
+    )
 )
 
 SELECT * FROM cash
+-- ZUP{
 UNION ALL BY NAME
 SELECT * FROM accrual
+-- }ZUP
+-- PAY{
+UNION ALL BY NAME
+SELECT * FROM pay
+-- }PAY
 ;

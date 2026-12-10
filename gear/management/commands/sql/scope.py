@@ -101,6 +101,7 @@ def currency(key: str) -> str:
 
 # порядок важен: длинные имена раньше коротких
 SUBST = [
+    ("pg.public.payroll_pl_all", "scope_payroll_pl"),
     ("pg.public.pl_for_csv", "scope_pl_for_csv"),
     ("pg.pl_for_csv", "scope_pl_for_csv"),
     ("pg.public.cf_to_csv", "scope_cf_to_csv"),
@@ -149,15 +150,23 @@ def prepare(con, key: str):
                     f"ASOF LEFT JOIN scope_rate r ON t.date_from::DATE >= r.d "
                     f"WHERE t.company_id IN (SELECT id FROM scope_owners)")
         pl = conv("pg.public.pl_for_csv_all", ["dt", "cr", "amount"])
+        pay = conv("pg.public.payroll_pl_all", ["dt", "cr", "amount"])
         cf = conv("pg.public.cf_to_csv_all", ["dt", "cr", "amount"])
         gl = conv("pg.gl.fact", ["dt", "cr"], money_int=True)
     else:
         flt = "WHERE company_id IN (SELECT id FROM scope_owners)"
         pl = f"SELECT * FROM pg.public.pl_for_csv_all {flt}"
+        pay = f"SELECT * FROM pg.public.payroll_pl_all {flt}"
         cf = f"SELECT * FROM pg.public.cf_to_csv_all {flt}"
         gl = f"SELECT * FROM pg.gl.fact {flt}"
 
     con.execute(f"CREATE OR REPLACE TEMP VIEW scope_pl_for_csv AS {pl}")
+    try:                                     # зарплата по ведомостям (payroll), если представление есть
+        con.execute(f"CREATE OR REPLACE TEMP VIEW scope_payroll_pl AS {pay}")
+        con.execute("SELECT 1 FROM scope_payroll_pl LIMIT 0")
+    except Exception:
+        con.execute("CREATE OR REPLACE TEMP VIEW scope_payroll_pl AS "
+                    "SELECT * FROM scope_pl_for_csv WHERE FALSE")
     con.execute(f"CREATE OR REPLACE TEMP VIEW scope_cf_to_csv AS {cf}")
     con.execute(f"CREATE OR REPLACE TEMP VIEW scope_gl_fact AS {gl}")
     con.execute("""CREATE OR REPLACE TEMP VIEW scope_bankaccount AS
