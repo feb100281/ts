@@ -72,12 +72,25 @@ def _words(s: str) -> list[str]:
     return re.sub(r"[^\wЁё ]", " ", (s or "").upper().replace("Ё", "Е")).split()
 
 
+def _close(a: str, b: str) -> bool:
+    """Одно слово с точностью до окончания: «Лаврикова» ≈ «Лавриков», «Воробьёва» ≈ «Воробьев»."""
+    if a == b:
+        return True
+    short, long_ = sorted((a, b), key=len)
+    return len(short) >= 4 and long_.startswith(short) and len(long_) - len(short) <= 2
+
+
 def _same_person(a: str, b: str) -> bool:
-    """Совпадают фамилия и имя (в любом порядке); отчество — если указано у обоих."""
+    """Совпадают фамилия и имя (в любом порядке, фамилия — с точностью до окончания);
+    отчество — если указано у обоих."""
     x, y = _words(a), _words(b)
-    if len(x) < 2 or len(y) < 2 or {x[0], x[1]} != {y[0], y[1]}:
+    if len(x) < 2 or len(y) < 2:
         return False
-    return not (len(x) > 2 and len(y) > 2 and x[2] != y[2])
+    direct = _close(x[0], y[0]) and x[1] == y[1]
+    swapped = _close(x[0], y[1]) and x[1] == y[0] or _close(x[1], y[0]) and x[0] == y[1]
+    if not (direct or swapped):
+        return False
+    return not (len(x) > 2 and len(y) > 2 and not _close(x[2], y[2]))
 
 
 class Matcher:
@@ -95,10 +108,15 @@ class Matcher:
         self.labor = list(Contracts.objects.filter(owner=owner, title__title__icontains="трудов")
                           .select_related("cp").order_by("-date"))
 
-    def match(self, key: str, name: str):
+    def match(self, key: str, name: str, card: str = ""):
         """(counterparty_id, contract_id, причина, если не найден)."""
         if key in self.known:
             return (*self.known[key], None)
+        card = re.sub(r"\D", "", card or "")
+        if card:                                       # в карточке контрагента ИНН = номер соцкарты
+            by_tax = [ct for ct in self.labor if re.sub(r"\D", "", ct.cp.tax_id or "") == card]
+            if by_tax:
+                return by_tax[0].cp_id, by_tax[0].id, None
         hits = {}
         for ct in self.labor:
             if _same_person(name, ct.cp.name):
@@ -161,7 +179,7 @@ def load_file(path, owner, log=print) -> dict:
     for r in sheet.rows:
         key = person_key(owner, r.social_card, r.name)
         name_ru = names[r.name] or tr.get(r.name, r.name)
-        cp, ct, why = matcher.match(key, name_ru)
+        cp, ct, why = matcher.match(key, name_ru, r.social_card)
         if cp is None:
             new.append(f"{name_ru} ({why})")
         m = r.money

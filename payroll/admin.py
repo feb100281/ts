@@ -15,7 +15,8 @@ from .models import PayrollLine
 class PayrollLineAdmin(admin.ModelAdmin):
     change_list_template = "admin/payroll/payrollline/change_list.html"
     list_display = ("period_m", "owner", "department", "name_ru", "position_ru", "accrued", "income_tax",
-                    "net_m", "to_pay", "cp_m")
+                    "net_m", "cp_m", "counterparty")
+    list_editable = ("counterparty",)
     list_filter = ("owner", "period", ("counterparty", admin.EmptyFieldListFilter), "department")
     search_fields = ("name_ru", "name_orig", "position", "position_ru", "tab_no", "counterparty__name")
     readonly_fields = [f.name for f in PayrollLine._meta.fields if f.name not in ("counterparty", "contract")]
@@ -31,10 +32,10 @@ class PayrollLineAdmin(admin.ModelAdmin):
     def net_m(self, obj):
         return f"{obj.net:,.0f}".replace(",", " ")
 
-    @admin.display(description="Контрагент", ordering="counterparty__name")
+    @admin.display(description="Статус", ordering="counterparty__name")
     def cp_m(self, obj):
         if obj.counterparty_id:
-            return obj.counterparty.name
+            return format_html('<span style="color:#2f6656">✓ {}</span>', obj.counterparty.name)
         return format_html('<b style="color:#b45309">не сопоставлен</b>')
 
     def get_queryset(self, request):
