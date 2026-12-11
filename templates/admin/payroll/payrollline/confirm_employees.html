@@ -2,12 +2,12 @@
 {% block content %}
 <div style="max-width:860px">
   <p style="font-size:15px">Будут созданы сотрудники в справочнике и к ним привязаны все их строки ведомостей.
-  Проверьте ФИО — его можно поправить потом в карточке сотрудника.</p>
+  Если найден контрагент с тем же ФИО, сотрудник привяжется к нему и получит его ФИО. Остальных можно привязать потом в карточке сотрудника.</p>
   <table style="width:100%;margin:12px 0">
-    <thead><tr><th>Компания</th><th>ФИО</th><th>В ведомости</th><th>Должность</th><th>Таб. №</th></tr></thead>
+    <thead><tr><th>Компания</th><th>ФИО</th><th>В ведомости</th><th>Должность</th><th>Таб. №</th><th>Контрагент</th></tr></thead>
     <tbody>{% for r in rows %}
       <tr><td>{{ r.owner }}</td><td><b>{{ r.name_ru }}</b></td><td>{{ r.name_orig }}</td>
-          <td>{{ r.position_ru }}</td><td>{{ r.tab_no }}</td></tr>
+          <td>{{ r.position_ru }}</td><td>{{ r.tab_no }}</td><td>{% if r.cp_match %}✓ {{ r.cp_match.name }}{% else %}<span style="color:#9ca3af">не найден</span>{% endif %}</td></tr>
     {% endfor %}</tbody>
   </table>
   <form method="post">{% csrf_token %}

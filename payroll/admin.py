@@ -11,6 +11,27 @@ from django.utils.html import format_html
 from .models import Employee, PayrollLine
 
 
+def _norm(s: str) -> list[str]:
+    return (s or "").upper().replace("Ё", "Е").replace(".", " ").split()
+
+
+def find_counterparty(name: str):
+    """Контрагент с тем же ФИО: совпадение фамилии и имени (отчество может отсутствовать)."""
+    from counterparties.models import Counterparty
+    w = _norm(name)
+    if len(w) < 2:
+        return None
+    qs = Counterparty.objects.filter(name__icontains=w[0]).only("id", "name")[:50]
+    hits = []
+    for cp in qs:
+        c = _norm(cp.name)
+        if len(c) >= 2 and ({c[0], c[1]} == {w[0], w[1]}):        # порядок «Имя Фамилия» тоже
+            if len(w) > 2 and len(c) > 2 and w[2] != c[2]:
+                continue
+            hits.append(cp)
+    return hits[0] if len(hits) == 1 else None
+
+
 @admin.register(Employee)
 class EmployeeAdmin(admin.ModelAdmin):
     list_display = ("name", "owner", "tab_no", "counterparty", "is_active", "lines_count")
@@ -71,6 +92,7 @@ class PayrollLineAdmin(admin.ModelAdmin):
             if (ln.owner_id, ln.person_key) in seen:
                 continue
             seen.add((ln.owner_id, ln.person_key))
+            ln.cp_match = find_counterparty(ln.name_ru)
             rows.append(ln)
         if not rows:
             messages.info(request, "Среди выбранных строк новых сотрудников нет.")
@@ -86,8 +108,10 @@ class PayrollLineAdmin(admin.ModelAdmin):
         for ln in rows:
             if Employee.objects.filter(owner=ln.owner, person_key=ln.person_key).exists():
                 continue
-            e = Employee.objects.create(owner=ln.owner, name=ln.name_ru or ln.name_orig, name_orig=ln.name_orig,
-                                        tab_no=ln.tab_no, person_key=ln.person_key)
+            cp = ln.cp_match
+            e = Employee.objects.create(owner=ln.owner, name=(cp.name if cp else ln.name_ru or ln.name_orig)[:255],
+                                        name_orig=ln.name_orig, tab_no=ln.tab_no, person_key=ln.person_key,
+                                        counterparty=cp)
             relink(e)
             made += 1
         messages.success(request, f"Создано сотрудников: {made}")
