@@ -431,7 +431,6 @@ JAZZMIN_SETTINGS = {
         "gear.ManPack": "fa-solid fa-briefcase",
         "gear.RetailSales": "fa-solid fa-store",
         "payroll": "fa-solid fa-money-check-dollar",
-        "payroll.Employee": "fa-solid fa-id-badge",
         "payroll.PayrollLine": "fa-solid fa-file-invoice-dollar",
         
         # --- ОТЧЕТЫ / ПРЕЗЕНТАЦИИ ---
