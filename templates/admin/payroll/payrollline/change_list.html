@@ -17,16 +17,17 @@
   </form>
   <div>
   {% if pr_new %}
-    <div style="padding:10px 12px;border:1px solid #f59e0b;background:#fffbeb;border-radius:10px;margin-bottom:10px;font-size:13px">
-      <b>Новых сотрудников: {{ pr_new }}</b> — их нет в справочнике.
-      <a href="?employee__isnull=True">Показать строки</a>, отметить и выбрать действие
-      «Создать сотрудников…», либо открыть строку и привязать к существующему сотруднику.
+    <div style="padding:10px 12px;border:1px solid #f59e0b;background:#fffbeb;border-radius:10px;margin-bottom:10px;font-size:13px;max-width:760px">
+      <b>Не сопоставлены с контрагентами: {{ pr_new }}</b> — <a href="?counterparty__isempty=1">показать строки</a>.<br>
+      Сотрудник ищется среди контрагентов с <b>трудовым договором</b> с этой компанией (по фамилии и имени).
+      Заведите контрагента и трудовой договор, затем отметьте строки и выберите действие «Сопоставить заново».
+      Либо откройте строку и укажите контрагента вручную — привязка применится ко всем месяцам сотрудника.
     </div>
   {% endif %}
   {% if pr_months %}
   <table style="font-size:12px">
     <thead><tr><th>Компания</th><th>Месяц</th><th style="text-align:right">Начислено</th>
-      <th style="text-align:right">Подоходный / НДФЛ</th><th style="text-align:right">Сотрудников</th><th style="text-align:right">Новых</th></tr></thead>
+      <th style="text-align:right">Подоходный / НДФЛ</th><th style="text-align:right">Сотрудников</th><th style="text-align:right">Не сопоставлено</th></tr></thead>
     <tbody>{% for m in pr_months %}
       <tr><td>{{ m.owner__name }}</td><td>{{ m.period|date:"m.Y" }}</td>
         <td style="text-align:right">{{ m.accrued|floatformat:0|intcomma }}</td>

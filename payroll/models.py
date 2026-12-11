@@ -1,32 +1,6 @@
 # payroll/models.py
-"""Расчётные ведомости по компаниям (начисление зарплаты) и справочник сотрудников."""
+"""Расчётные ведомости по компаниям (начисление зарплаты). Сотрудник — контрагент с трудовым договором."""
 from django.db import models
-
-
-class Employee(models.Model):
-    """Сотрудник компании. Создаётся только вручную — загрузка лишь предупреждает о новых."""
-
-    owner = models.ForeignKey("corporate.Owners", on_delete=models.PROTECT, verbose_name="Компания")
-    name = models.CharField("ФИО", max_length=255)
-    name_orig = models.CharField("ФИО в ведомости", max_length=255, blank=True, default="")
-    tab_no = models.CharField("Табельный номер", max_length=50, blank=True, default="")
-    person_key = models.CharField("Ключ сотрудника", max_length=64, blank=True, default="", db_index=True,
-                                  help_text="Отпечаток номера соцкарты / СНИЛС; сам номер не хранится")
-    counterparty = models.ForeignKey("counterparties.Counterparty", on_delete=models.SET_NULL, null=True,
-                                     blank=True, verbose_name="Контрагент",
-                                     help_text="Для сверки с выплатами по банку")
-    is_active = models.BooleanField("Работает", default=True)
-    created_at = models.DateTimeField("Создан", auto_now_add=True)
-
-    class Meta:
-        verbose_name = "Сотрудник"
-        verbose_name_plural = "Сотрудники"
-        ordering = ["owner", "name"]
-        constraints = [models.UniqueConstraint(fields=["owner", "person_key"], condition=~models.Q(person_key=""),
-                                               name="uniq_employee_owner_key")]
-
-    def __str__(self):
-        return self.name
 
 
 class PayrollLine(models.Model):
@@ -34,9 +8,12 @@ class PayrollLine(models.Model):
 
     owner = models.ForeignKey("corporate.Owners", on_delete=models.CASCADE, verbose_name="Компания")
     period = models.DateField("Месяц", db_index=True)
-    employee = models.ForeignKey(Employee, on_delete=models.SET_NULL, null=True, blank=True,
-                                 related_name="lines", verbose_name="Сотрудник")
-    person_key = models.CharField("Ключ сотрудника", max_length=64, blank=True, default="", db_index=True)
+    counterparty = models.ForeignKey("counterparties.Counterparty", on_delete=models.SET_NULL, null=True,
+                                     blank=True, related_name="payroll_lines", verbose_name="Сотрудник (контрагент)")
+    contract = models.ForeignKey("contracts.Contracts", on_delete=models.SET_NULL, null=True, blank=True,
+                                 related_name="payroll_lines", verbose_name="Трудовой договор")
+    person_key = models.CharField("Ключ сотрудника", max_length=64, blank=True, default="", db_index=True,
+                                  help_text="Отпечаток номера соцкарты / СНИЛС; сам номер не хранится")
     tab_no = models.CharField("Табельный номер", max_length=50, blank=True, default="")
     name_orig = models.CharField("ФИО в ведомости", max_length=255)
     name_ru = models.CharField("ФИО", max_length=255, blank=True, default="")

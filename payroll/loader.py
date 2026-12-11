@@ -1,5 +1,9 @@
 # payroll/loader.py
-"""Загрузка расчётных ведомостей в payroll.PayrollLine: месяц компании заменяется целиком."""
+"""Загрузка расчётных ведомостей в payroll.PayrollLine: месяц компании заменяется целиком.
+
+Сотрудник — контрагент с трудовым договором с этой компанией. Новых контрагентов и договоров
+загрузка не создаёт: только предупреждает.
+"""
 from __future__ import annotations
 
 import hashlib
@@ -11,7 +15,7 @@ from pathlib import Path
 from django.conf import settings
 from django.db import transaction
 
-from .models import Employee, PayrollLine
+from .models import PayrollLine
 from .parsers import am_wchess
 
 CYR = re.compile(r"[А-Яа-яЁё]")
@@ -64,6 +68,78 @@ def _translate(texts: list[str], log) -> dict:
     return known
 
 
+def _words(s: str) -> list[str]:
+    return re.sub(r"[^\wЁё ]", " ", (s or "").upper().replace("Ё", "Е")).split()
+
+
+def _same_person(a: str, b: str) -> bool:
+    """Совпадают фамилия и имя (в любом порядке); отчество — если указано у обоих."""
+    x, y = _words(a), _words(b)
+    if len(x) < 2 or len(y) < 2 or {x[0], x[1]} != {y[0], y[1]}:
+        return False
+    return not (len(x) > 2 and len(y) > 2 and x[2] != y[2])
+
+
+class Matcher:
+    """Подбор контрагента для строки ведомости.
+
+    1) та же соцкарта уже привязана в прошлых месяцах — тот же контрагент (переживает смену фамилии);
+    2) ФИО совпадает с контрагентом, у которого трудовой договор с этой компанией.
+    """
+
+    def __init__(self, owner):
+        from contracts.models import Contracts
+        self.owner = owner
+        self.known = {k: (cp, ct) for k, cp, ct in PayrollLine.objects.filter(owner=owner, counterparty__isnull=False)
+                      .order_by("period").values_list("person_key", "counterparty_id", "contract_id")}
+        self.labor = list(Contracts.objects.filter(owner=owner, title__title__icontains="трудов")
+                          .select_related("cp").order_by("-date"))
+
+    def match(self, key: str, name: str):
+        """(counterparty_id, contract_id, причина, если не найден)."""
+        if key in self.known:
+            return (*self.known[key], None)
+        hits = {}
+        for ct in self.labor:
+            if _same_person(name, ct.cp.name):
+                hits.setdefault(ct.cp_id, ct.id)
+        if len(hits) == 1:
+            cp, ct = next(iter(hits.items()))
+            return cp, ct, None
+        if len(hits) > 1:
+            return None, None, "несколько контрагентов с таким ФИО"
+        from counterparties.models import Counterparty
+        w = _words(name)
+        if w and any(_same_person(name, n) for n in
+                     Counterparty.objects.filter(name__icontains=w[0]).values_list("name", flat=True)[:50]):
+            return None, None, "контрагент есть, но нет трудового договора с компанией"
+        return None, None, "нет контрагента"
+
+
+def rematch(owner=None) -> int:
+    """Повторно сопоставить непривязанные строки (после того, как завели контрагента / договор)."""
+    from corporate.models import Owners
+    n = 0
+    for o in Owners.objects.filter(pk__in=PayrollLine.objects.filter(counterparty__isnull=True)
+                                   .filter(**({"owner": owner} if owner else {})).values("owner")):
+        m = Matcher(o)
+        for ln in PayrollLine.objects.filter(owner=o, counterparty__isnull=True):
+            cp, ct, _ = m.match(ln.person_key, ln.name_ru or ln.name_orig)
+            if cp:
+                PayrollLine.objects.filter(pk=ln.pk).update(counterparty_id=cp, contract_id=ct)
+                m.known[ln.person_key] = (cp, ct)
+                n += 1
+    return n
+
+
+def spread(line: PayrollLine) -> int:
+    """Ручная привязка строки — на все месяцы этого сотрудника (по соцкарте)."""
+    if not line.counterparty_id or not line.person_key:
+        return 0
+    return PayrollLine.objects.filter(owner=line.owner, person_key=line.person_key).update(
+        counterparty=line.counterparty, contract=line.contract)
+
+
 def detect(path: Path) -> str | None:
     return "am_wchess" if am_wchess.is_wchess(path) else None
 
@@ -80,18 +156,18 @@ def load_file(path, owner, log=print) -> dict:
     poss = {r.position: _ru_part(r.position) for r in sheet.rows}
     tr = _translate([k for k, v in names.items() if not v] + [k for k, v in poss.items() if not v], log)
 
-    emps = {e.person_key: e for e in Employee.objects.filter(owner=owner).exclude(person_key="")}
+    matcher = Matcher(owner)
     objs, new = [], []
     for r in sheet.rows:
         key = person_key(owner, r.social_card, r.name)
-        emp = emps.get(key)
         name_ru = names[r.name] or tr.get(r.name, r.name)
-        if emp is None:
-            new.append(name_ru)
+        cp, ct, why = matcher.match(key, name_ru)
+        if cp is None:
+            new.append(f"{name_ru} ({why})")
         m = r.money
         objs.append(PayrollLine(
-            owner=owner, period=sheet.period, employee=emp, person_key=key, tab_no=r.tab_no[:50],
-            name_orig=r.name[:255], name_ru=(emp.name if emp else name_ru)[:255],
+            owner=owner, period=sheet.period, counterparty_id=cp, contract_id=ct, person_key=key,
+            tab_no=r.tab_no[:50], name_orig=r.name[:255], name_ru=name_ru[:255],
             department=r.department[:100], position=r.position[:255],
             position_ru=(poss[r.position] or tr.get(r.position, r.position))[:255],
             contract_type=r.contract_type[:50],
@@ -111,14 +187,6 @@ def load_file(path, owner, log=print) -> dict:
     for w in sheet.warnings:
         log(f"  ⚠ {w}")
     if new:
-        log(f"  ⚠ новые сотрудники (нет в справочнике): {len(new)} — " + ", ".join(sorted(new)))
+        log(f"  ⚠ не сопоставлены с контрагентами: {len(new)} — " + "; ".join(sorted(new)))
     return {"period": sheet.period, "rows": len(objs), "accrued": acc, "new": sorted(new),
             "warnings": sheet.warnings}
-
-
-def relink(employee: Employee) -> int:
-    """Привязать к сотруднику все строки с его ключом и обновить ФИО."""
-    if not employee.person_key:
-        return 0
-    return PayrollLine.objects.filter(owner=employee.owner, person_key=employee.person_key).update(
-        employee=employee, name_ru=employee.name)
