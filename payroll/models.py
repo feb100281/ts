@@ -46,7 +46,7 @@ class PayrollLine(models.Model):
 
     class Meta:
         verbose_name = "Строка ведомости"
-        verbose_name_plural = "Расчётные ведомости"
+        verbose_name_plural = "Строки ведомостей"
         ordering = ["-period", "owner", "department", "name_ru"]
         indexes = [models.Index(fields=["owner", "period"], name="payroll_owner_period")]
 
@@ -57,3 +57,12 @@ class PayrollLine(models.Model):
     def net(self):
         """Зарплата сотруднику после налогов и взносов."""
         return self.accrued - self.income_tax - self.pension - self.stamp - self.insurance
+
+
+class PayrollDashboard(models.Model):
+    """Пункт меню и право доступа к дашборду «Зарплата»; таблицы нет."""
+
+    class Meta:
+        managed = False
+        verbose_name = "Дашборд и загрузка"
+        verbose_name_plural = "Дашборд и загрузка"

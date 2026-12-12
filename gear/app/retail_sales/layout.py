@@ -60,6 +60,8 @@ def header():
                 dmc.Text(id="rs-subtitle", children=" ", size="sm", c=COLORS["muted"]),
             ]),
             dmc.Group(gap=8, children=[
+                dmc.Button("Загрузить продажи", id="rs-up-open", variant="light", color="teal", size="sm",
+                           leftSection=DashIconify(icon="solar:upload-minimalistic-linear", width=16)),
                 dmc.Button("Обновить данные", id="rs-refresh", variant="default", size="sm",
                            leftSection=DashIconify(icon="solar:refresh-linear", width=16)),
                 dmc.Button("Скачать отчёт Excel", id="rs-export", color="teal", size="sm",
@@ -198,6 +200,46 @@ def grid_section():
     ])
 
 
+def upload_modal():
+    return dmc.Modal(id="rs-up-modal", title=dmc.Text("Загрузка продаж из 1С", fw=800, size="lg"), size="xl",
+                     radius=0, children=[
+        dmc.Text("Файл «Продажи и возвраты» из 1С (.xlsx). Заменяются только дни, которые есть в файле — можно грузить "
+                 "месяц, неделю или один закрытый день. Тот же файл повторно пропускается. Новые наименования "
+                 "переводятся на русский сами. После загрузки — шестерёнка мэн пака.", size="sm", c=COLORS["muted"]),
+        dcc.Upload(id="rs-upload", accept=".xlsx", children=html.Div([
+            DashIconify(icon="solar:upload-minimalistic-linear", width=28, color=COLORS["accent"]),
+            dmc.Text("Перетащите файл сюда или нажмите, чтобы выбрать", size="sm", fw=600, mt=6),
+        ], style={"textAlign": "center"}), style={
+            "marginTop": "14px", "padding": "24px 12px", "border": f"1.5px dashed {COLORS['accent']}",
+            "backgroundColor": COLORS["accent_bg"], "cursor": "pointer"}),
+        dmc.Checkbox(id="rs-up-force", label="Перечитать, даже если этот файл уже загружали", size="xs", mt=10),
+        html.Div(id="rs-up-msg", style={"marginTop": "10px"}),
+        dmc.Group(justify="space-between", mt=14, mb=6, children=[
+            dmc.Text("Журнал загрузки", fw=700, size="sm"),
+            dmc.Badge(id="rs-up-status", children="—", color="gray", variant="light", radius=0),
+        ]),
+        html.Pre(id="rs-up-log", style={"height": "220px", "overflow": "auto", "margin": 0, "padding": "10px 12px",
+                                       "backgroundColor": "#0F1A17", "color": "#D7E5DF", "fontSize": "12px",
+                                       "fontFamily": "ui-monospace, SFMono-Regular, Menlo, monospace",
+                                       "whiteSpace": "pre-wrap"}),
+        dmc.Text("Загруженные месяцы", fw=700, size="sm", mt=14, mb=6),
+        dag.AgGrid(id="rs-up-months", rowData=[], columnDefs=[
+            {"field": "owner__name", "headerName": "Компания", "minWidth": 200},
+            {"field": "period_label", "headerName": "Месяц", "minWidth": 90},
+            {"field": "net", "headerName": "Продажи нетто без НДС", "valueFormatter": MONEY, **NUM_COL},
+            {"field": "cost_net", "headerName": "Себестоимость", "valueFormatter": MONEY, **NUM_COL},
+            {"field": "rows", "headerName": "Строк", "valueFormatter": INT, **NUM_COL},
+        ], defaultColDef={"sortable": True, "resizable": True, "flex": 1},
+            dashGridOptions={"rowHeight": 32, "headerHeight": 36, "domLayout": "normal"},
+            className="ag-theme-quartz", style={"height": "260px", "width": "100%", "--ag-font-family": FONT,
+                                                "--ag-font-size": "12.5px",
+                                                "--ag-header-background-color": COLORS["accent_bg"],
+                                                "--ag-odd-row-background-color": "#F7F9F8",
+                                                "--ag-wrapper-border-radius": "0px"}),
+        dcc.Interval(id="rs-up-tick", interval=3000, disabled=True),
+    ])
+
+
 def build():
     return dmc.MantineProvider(
         theme={"primaryColor": "teal", "fontFamily": FONT, "headings": {"fontFamily": FONT}, "defaultRadius": 0},
@@ -206,6 +248,7 @@ def build():
             dcc.Store(id="rs-version", data=0),
             dcc.Store(id="rs-search-sink"),
             dcc.Download(id="rs-download"),
+            upload_modal(),
             header(),
             dcc.Loading(type="dot", color=COLORS["accent"], delay_show=300, children=html.Div(children=[
                 html.Div(style={"display": "grid", "gridTemplateColumns": "repeat(auto-fit, minmax(190px, 1fr))",

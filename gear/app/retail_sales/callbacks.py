@@ -223,3 +223,44 @@ def register(app):
                                weeks=data.by_week(x))
         fname = f"Розничные продажи {pd.Timestamp(d1 or date.today()):%Y-%m-%d}_{pd.Timestamp(d2 or date.today()):%Y-%m-%d} {cur}.xlsx"
         return dcc.send_bytes(content, fname)
+
+    # ---------------------------------------------------------------- загрузка файла продаж
+    @app.callback(
+        Output("rs-up-modal", "opened"), Output("rs-up-tick", "disabled"),
+        Input("rs-up-open", "n_clicks"), prevent_initial_call=True,
+    )
+    def up_open(_n):
+        return True, False
+
+    @app.callback(
+        Output("rs-up-msg", "children"),
+        Input("rs-upload", "contents"), State("rs-upload", "filename"), State("rs-up-force", "checked"),
+        prevent_initial_call=True,
+    )
+    def up_file(contents, name, force):
+        import base64
+        import dash_mantine_components as dmc
+        from sales.retail_upload import start
+        if not contents:
+            return no_update
+        ok, msg = start(name, base64.b64decode(contents.split(",", 1)[1]), force=bool(force), who="дашборд")
+        return dmc.Alert(msg + (". Ход — в журнале ниже." if ok else ""), color="teal" if ok else "red",
+                         variant="light", radius=0)
+
+    @app.callback(
+        Output("rs-up-log", "children"), Output("rs-up-status", "children"), Output("rs-up-status", "color"),
+        Output("rs-up-months", "rowData"),
+        Input("rs-up-tick", "n_intervals"), Input("rs-up-modal", "opened"),
+    )
+    def up_tick(_n, opened):
+        if not opened:
+            return no_update, no_update, no_update, no_update
+        from sales.retail_upload import busy, log_tail, months
+        rows = months()
+        for r in rows:
+            r["period_label"] = f"{r['period']:%m.%Y}"
+            r["period"] = r["period"].isoformat()
+            for k in ("sales", "returns", "cost", "cost_ret"):
+                r[k] = float(r[k] or 0)
+        b = busy()
+        return log_tail(6000), ("идёт загрузка…" if b else "готово"), ("yellow" if b else "teal"), rows

@@ -432,6 +432,7 @@ JAZZMIN_SETTINGS = {
         "gear.RetailSales": "fa-solid fa-store",
         "payroll": "fa-solid fa-money-check-dollar",
         "payroll.PayrollLine": "fa-solid fa-file-invoice-dollar",
+        "payroll.PayrollDashboard": "fa-solid fa-chart-column",
         
         # --- ОТЧЕТЫ / ПРЕЗЕНТАЦИИ ---
         "reports": "fa-solid fa-chart-area",
@@ -474,6 +475,7 @@ JAZZMIN_SETTINGS = {
         'cards',           # УПД и приходы 
         'sales',           # Продажи 
         'treasury',        # Казначейство 
+        'payroll',         # Зарплата
         'budget',          # Бюджет 
         'grossbook',       # Главная книга
         'accounting_analysis' # Анализ файло бухгалтерии

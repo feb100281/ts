@@ -1,42 +1,25 @@
 {% extends "admin/change_list.html" %}
 {% load humanize %}
 {% block content_title %}
-<h1>Расчётные ведомости</h1>
-<div style="display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start;margin:8px 0 16px">
-  <form method="post" action="{% url 'admin:payroll_payrollline_upload' %}" enctype="multipart/form-data"
-        style="padding:12px 14px;border:1px solid #e5e7eb;border-radius:10px;background:#f9fafb">
-    {% csrf_token %}
-    <div style="font-weight:600;margin-bottom:6px">Загрузить расчётную ведомость</div>
-    <div style="font-size:12px;color:#6b7280;margin-bottom:8px">Месяц компании из файла заменяется целиком. Можно выбрать несколько файлов. Потом — шестерёнка, чтобы обновился P&amp;L.</div>
-    <select name="owner" required style="margin-bottom:8px">
-      <option value="">— компания —</option>
-      {% for o in pr_owners %}<option value="{{ o.id }}">{{ o.name }}</option>{% endfor %}
-    </select><br>
-    <input type="file" name="files" accept=".xls,.xlsx" multiple required>
-    <div style="margin-top:8px"><input type="submit" class="button default" value="Загрузить"></div>
-  </form>
-  <div>
-  {% if pr_new %}
-    <div style="padding:10px 12px;border:1px solid #f59e0b;background:#fffbeb;border-radius:10px;margin-bottom:10px;font-size:13px;max-width:760px">
-      <b>Не сопоставлены с контрагентами: {{ pr_new }}</b> — <a href="?counterparty__isempty=1">показать строки</a>.<br>
-      Сотрудник ищется среди контрагентов с <b>трудовым договором</b> с этой компанией (по фамилии и имени).
-      Заведите контрагента и трудовой договор, затем отметьте строки и выберите действие «Сопоставить заново».
-      Либо откройте строку и укажите контрагента вручную — привязка применится ко всем месяцам сотрудника.
-    </div>
-  {% endif %}
+{% include "admin/_data_card.html" %}
+<div class="data-card">
+  <div class="data-card-kicker">Расчётные ведомости</div>
+  <div class="data-card-title">Зарплата</div>
+  <p class="data-card-lead">Загрузка ведомостей, сопоставление сотрудников с контрагентами, графики и Excel — в дашборде «Зарплата».
+    Ниже — строки ведомостей для поиска и проверки.</p>
+  <div class="data-card-actions">
+    <a class="data-card-btn" href="/apps/app/payroll_app/" target="_blank" rel="noopener">Открыть дашборд и загрузку ↗</a>
+  </div>
+  {% if pr_new %}<div class="data-card-alert"><b>Не сопоставлены с контрагентами: {{ pr_new }}</b> — вкладка «Сопоставление» в дашборде.</div>{% endif %}
   {% if pr_months %}
-  <table style="font-size:12px">
-    <thead><tr><th>Компания</th><th>Месяц</th><th style="text-align:right">Начислено</th>
-      <th style="text-align:right">Подоходный / НДФЛ</th><th style="text-align:right">Сотрудников</th><th style="text-align:right">Не сопоставлено</th></tr></thead>
-    <tbody>{% for m in pr_months %}
+  <table class="data-card-table">
+    <thead><tr><th>Компания</th><th>Месяц</th><th class="num">Начислено</th><th class="num">Подоходный</th><th class="num">Сотрудников</th><th class="num">Не сопоставлено</th></tr></thead>
+    <tbody>{% for m in pr_months|slice:":12" %}
       <tr><td>{{ m.owner__name }}</td><td>{{ m.period|date:"m.Y" }}</td>
-        <td style="text-align:right">{{ m.accrued|floatformat:0|intcomma }}</td>
-        <td style="text-align:right">{{ m.tax|floatformat:0|intcomma }}</td>
-        <td style="text-align:right">{{ m.rows }}</td>
-        <td style="text-align:right">{% if m.new %}<b style="color:#b45309">{{ m.new }}</b>{% else %}—{% endif %}</td></tr>
+        <td class="num">{{ m.accrued|floatformat:0|intcomma }}</td><td class="num">{{ m.tax|floatformat:0|intcomma }}</td>
+        <td class="num">{{ m.rows }}</td><td class="num">{% if m.new %}<span class="warn">{{ m.new }}</span>{% else %}—{% endif %}</td></tr>
     {% endfor %}</tbody>
   </table>
   {% endif %}
-  </div>
 </div>
 {% endblock %}

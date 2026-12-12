@@ -12,6 +12,7 @@ from django.http import HttpResponseForbidden
 PROTECTED_APPS = {
     "manpack_app": ("gear.view_manpack", "Управленческий пакет"),
     "retail_sales_app": ("gear.view_retailsales", "Розничные продажи"),
+    "payroll_app": ("payroll.view_payrolldashboard", "Зарплата"),
 }
 
 
