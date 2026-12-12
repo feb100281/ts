@@ -125,9 +125,10 @@ def upload_tab():
                            "gap": "12px", "marginTop": "14px"}, children=[
         html.Div(style=PANEL, children=[
             dmc.Text("Загрузить расчётную ведомость", fw=700, size="sm"),
-            dmc.Text("Шахматка из 1С (.xls / .xlsx). Месяц компании заменяется целиком — повторная загрузка "
-                     "не задваивает. После загрузки обновите мэн пак (шестерёнка).", size="xs", c=COLORS["muted"],
-                     mb=12),
+            dmc.Text("Армения — «Расчётная ведомость (шахматка)» из 1С (.xls). Россия — два отчёта 1С:ЗУП за месяц: "
+                     "«Расчётная ведомость» и «Проверка расчёта взносов» (.xlsx), выбирайте их вместе; можно сразу "
+                     "несколько месяцев — файлы разложатся по месяцам сами. Месяц компании заменяется целиком. "
+                     "После загрузки обновите мэн пак (шестерёнка).", size="xs", c=COLORS["muted"], mb=12),
             field("Компания", dmc.Select(id=f"{P}-up-company", data=[], placeholder="Выберите компанию", size="sm",
                                          searchable=True)),
             dcc.Upload(id=f"{P}-upload", multiple=True, accept=".xls,.xlsx", children=html.Div([

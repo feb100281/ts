@@ -38,6 +38,8 @@ class PayrollLine(models.Model):
     paid = models.DecimalField("Выплачено в месяце", max_digits=16, decimal_places=2, default=0)
     to_pay = models.DecimalField("К выплате", max_digits=16, decimal_places=2, default=0)
     employer = models.DecimalField("Взносы работодателя", max_digits=16, decimal_places=2, default=0)
+    employer_ns = models.DecimalField("в т.ч. взносы от несчастных случаев", max_digits=16, decimal_places=2,
+                                      default=0)
 
     items = models.JSONField("Все графы ведомости", default=dict, blank=True)
     source_file = models.CharField("Файл", max_length=255, blank=True, default="")

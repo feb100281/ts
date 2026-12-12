@@ -73,8 +73,11 @@ def _words(s: str) -> list[str]:
 
 
 def _close(a: str, b: str) -> bool:
-    """Одно слово с точностью до окончания: «Лаврикова» ≈ «Лавриков», «Воробьёва» ≈ «Воробьев»."""
+    """Одно слово с точностью до окончания: «Лаврикова» ≈ «Лавриков», «Воробьёва» ≈ «Воробьев»;
+    инициал совпадает с полным словом: «В» ≈ «ВАЛЕРИЙ»."""
     if a == b:
+        return True
+    if (len(a) == 1 or len(b) == 1) and a[:1] == b[:1]:
         return True
     short, long_ = sorted((a, b), key=len)
     return len(short) >= 4 and long_.startswith(short) and len(long_) - len(short) <= 2
@@ -86,7 +89,7 @@ def _same_person(a: str, b: str) -> bool:
     x, y = _words(a), _words(b)
     if len(x) < 2 or len(y) < 2:
         return False
-    direct = _close(x[0], y[0]) and x[1] == y[1]
+    direct = _close(x[0], y[0]) and _close(x[1], y[1]) and min(len(x[0]), len(y[0])) > 1
     swapped = _close(x[0], y[1]) and x[1] == y[0] or _close(x[1], y[0]) and x[0] == y[1]
     if not (direct or swapped):
         return False
@@ -158,53 +161,82 @@ def spread(line: PayrollLine) -> int:
         counterparty=line.counterparty, contract=line.contract)
 
 
-def detect(path: Path) -> str | None:
-    return "am_wchess" if am_wchess.is_wchess(path) else None
+def load_files(paths, owner, log=print) -> list[dict]:
+    """Армения: шахматка (по файлу на месяц). РФ: «Ведомость» + «Взносы» ЗУП — пары по месяцу."""
+    from .parsers import ru_zup
+    out, ru = [], {}
+    for path in map(Path, paths):
+        if am_wchess.is_wchess(path):
+            out.append(_load_am(path, owner, log))
+            continue
+        k = ru_zup.kind(path)
+        if k is None:
+            raise am_wchess.PayrollFileError(f"{path.name}: формат не распознан (ожидается шахматка 1С Армения "
+                                             "или «Расчётная ведомость» / «Проверка расчёта взносов» ЗУП)")
+        per = ru_zup.period_of(path, k)
+        if per is None:
+            raise am_wchess.PayrollFileError(f"{path.name}: не найден отчётный период")
+        ru.setdefault(per, {})[k] = path
+    for per, d in sorted(ru.items()):
+        if "ved" not in d:
+            raise am_wchess.PayrollFileError(f"{per:%m.%Y}: есть «Взносы», но нет «Расчётной ведомости» — "
+                                             "загрузите оба файла месяца вместе")
+        p, rows, warn = ru_zup.parse(d["ved"], d.get("vzn"))
+        specs = [dict(name=r.name, name_ru=r.name, position=r.position, position_ru=r.position, tab_no=r.tab_no,
+                      key=person_key(owner, "", r.name), department="", contract_type="", money=r.money,
+                      items=r.items) for r in rows]
+        files = [d["ved"]] + ([d["vzn"]] if "vzn" in d else [])
+        out.append(_write(owner, p, specs, files, warn, log))
+    return out
 
 
 def load_file(path, owner, log=print) -> dict:
-    path = Path(path)
-    kind = detect(path)
-    if kind is None:
-        raise am_wchess.PayrollFileError("формат файла не распознан (ожидается шахматка 1С Армения)")
-    sheet = am_wchess.parse(path)
-    digest = hashlib.sha1(path.read_bytes()).hexdigest()
+    return load_files([path], owner, log)[0]
 
+
+def _load_am(path: Path, owner, log) -> dict:
+    sheet = am_wchess.parse(path)
     names = {r.name: _ru_part(r.name) for r in sheet.rows}
     poss = {r.position: _ru_part(r.position) for r in sheet.rows}
     tr = _translate([k for k, v in names.items() if not v] + [k for k, v in poss.items() if not v], log)
+    specs = [dict(name=r.name, name_ru=names[r.name] or tr.get(r.name, r.name), position=r.position,
+                  position_ru=poss[r.position] or tr.get(r.position, r.position), tab_no=r.tab_no,
+                  key=person_key(owner, r.social_card, r.name), card=r.social_card, department=r.department,
+                  contract_type=r.contract_type, money=r.money, items=r.items) for r in sheet.rows]
+    return _write(owner, sheet.period, specs, [path], sheet.warnings, log)
 
+
+MONEY_FIELDS = ["accrued", "base", "hourly", "other", "vacation", "sick", "final", "income_tax", "pension", "stamp",
+                "insurance", "withheld_other", "paid", "to_pay", "employer", "employer_ns"]
+
+
+def _write(owner, period, specs, files, warnings, log) -> dict:
+    """Месяц компании заменяется целиком."""
+    digest = hashlib.sha1(b"".join(Path(f).read_bytes() for f in files)).hexdigest()
     matcher = Matcher(owner)
     objs, new = [], []
-    for r in sheet.rows:
-        key = person_key(owner, r.social_card, r.name)
-        name_ru = names[r.name] or tr.get(r.name, r.name)
-        cp, ct, why = matcher.match(key, name_ru, r.social_card)
+    for sp in specs:
+        cp, ct, why = matcher.match(sp["key"], sp["name_ru"], sp.get("card", ""))
         if cp is None:
-            new.append(f"{name_ru} ({why})")
-        m = r.money
+            new.append(f"{sp['name_ru']} ({why})")
+        m = sp["money"]
         objs.append(PayrollLine(
-            owner=owner, period=sheet.period, counterparty_id=cp, contract_id=ct, person_key=key,
-            tab_no=r.tab_no[:50], name_orig=r.name[:255], name_ru=name_ru[:255],
-            department=r.department[:100], position=r.position[:255],
-            position_ru=(poss[r.position] or tr.get(r.position, r.position))[:255],
-            contract_type=r.contract_type[:50],
-            accrued=m["accrued"], base=m["base"], hourly=m["hourly"], other=m["other"],
-            vacation=m["vacation"], sick=m["sick"], final=m["final"],
-            income_tax=m["income_tax"], pension=m["pension"], stamp=m["stamp"], insurance=m["insurance"],
-            withheld_other=m["withheld_other"], paid=m["paid"], to_pay=m["to_pay"], employer=m["employer"],
-            items=r.items, source_file=path.name[:255], source_sha1=digest))
+            owner=owner, period=period, counterparty_id=cp, contract_id=ct, person_key=sp["key"],
+            tab_no=(sp["tab_no"] or "")[:50], name_orig=sp["name"][:255], name_ru=sp["name_ru"][:255],
+            department=(sp["department"] or "")[:100], position=(sp["position"] or "")[:255],
+            position_ru=(sp["position_ru"] or "")[:255], contract_type=(sp["contract_type"] or "")[:50],
+            items=sp["items"], source_file=", ".join(Path(f).name for f in files)[:255], source_sha1=digest,
+            **{f: m.get(f, 0) for f in MONEY_FIELDS}))
 
     with transaction.atomic():
-        removed, _ = PayrollLine.objects.filter(owner=owner, period=sheet.period).delete()
+        removed, _ = PayrollLine.objects.filter(owner=owner, period=period).delete()
         PayrollLine.objects.bulk_create(objs)
 
     acc = sum(o.accrued for o in objs)
-    log(f"{owner.name} {sheet.period:%m.%Y}: сотрудников {len(objs)}, начислено {acc:,.0f}, "
+    log(f"{owner.name} {period:%m.%Y}: сотрудников {len(objs)}, начислено {acc:,.0f}, "
         f"заменено строк {removed} → {len(objs)}".replace(",", " "))
-    for w in sheet.warnings:
+    for w in warnings:
         log(f"  ⚠ {w}")
     if new:
         log(f"  ⚠ не сопоставлены с контрагентами: {len(new)} — " + "; ".join(sorted(new)))
-    return {"period": sheet.period, "rows": len(objs), "accrued": acc, "new": sorted(new),
-            "warnings": sheet.warnings}
+    return {"period": period, "rows": len(objs), "accrued": acc, "new": sorted(new), "warnings": warnings}

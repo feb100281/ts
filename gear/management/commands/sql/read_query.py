@@ -19,8 +19,8 @@ def read_sql(name: str) -> str:
 def ensure_pl_src(con) -> bool:
     """Временное представление pl_src: pl_for_csv + зарплата по начислению.
 
-    РФ — из ЗУП (data/zup/*.parquet), прочие компании — из расчётных ведомостей в базе
-    (payroll_pl_all, только при выборе компании через ScopedCon). За месяц компании с ведомостью
+    Расчётные ведомости в базе (payroll_pl_all) — все компании; РФ за месяцы, которых в базе нет, —
+    из ЗУП (data/zup/*.parquet, переходный период). За месяц компании с ведомостью
     оплата труда 550100 из банка заменяется начислением; без ведомости — кассовый метод.
     Возвращает True, если данные ЗУП подключены.
     """
@@ -30,7 +30,7 @@ def ensure_pl_src(con) -> bool:
     key = getattr(con, "scope", None)
     with_ru = _scope.has_ru(key or _scope.DEFAULT)
     with_zup = bool(with_ru and list(zup.glob("payroll*.parquet")) and list(zup.glob("contributions*.parquet")))
-    with_pay = key is not None                     # без выбора компании — только РФ, как раньше
+    with_pay = True                                # ведомости из базы; компании — как в pl_for_csv
 
     def build(zup_on: bool):
         sql = read_sql("pl_src.txt")

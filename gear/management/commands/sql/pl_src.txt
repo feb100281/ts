@@ -13,13 +13,36 @@
 CREATE OR REPLACE TEMP VIEW pl_src AS
 
 WITH
+-- PAY{
+pay AS (
+    -- компании выбранного пакета: те же, что в pl_for_csv (без ScopedCon — только РФ)
+    SELECT * FROM pg.public.payroll_pl_all
+    WHERE company_id IN (SELECT DISTINCT company_id FROM pg.public.pl_for_csv)
+),
+
+pay_months AS (
+    SELECT DISTINCT company_id, DATE_TRUNC('month', date_from)::DATE AS m FROM pay
+),
+
+pay_ru_months AS (
+    -- месяцы РФ, загруженные ведомостями в базу: parquet ЗУП за них не берём
+    SELECT DISTINCT m FROM pay_months
+    WHERE company_id IN (SELECT id FROM pg.public.corporate_owners WHERE report_group = 'Трендсеттер РФ')
+),
+-- }PAY
 -- ZUP{
 zup_pay AS (
     SELECT * FROM read_parquet('{payroll}', union_by_name = true)
+-- PAY{
+    WHERE period::DATE NOT IN (SELECT m FROM pay_ru_months)
+-- }PAY
 ),
 
 zup_con AS (
     SELECT * FROM read_parquet('{contrib}', union_by_name = true)
+-- PAY{
+    WHERE period::DATE NOT IN (SELECT m FROM pay_ru_months)
+-- }PAY
 ),
 
 zup_months AS (
@@ -79,15 +102,6 @@ accrual AS (
     WHERE c.amount <> 0
 ),
 -- }ZUP
--- PAY{
-pay AS (
-    SELECT * FROM pg.public.payroll_pl_all
-),
-
-pay_months AS (
-    SELECT DISTINCT company_id, DATE_TRUNC('month', date_from)::DATE AS m FROM pay
-),
--- }PAY
 cash AS (
     SELECT *
     FROM pg.public.pl_for_csv p

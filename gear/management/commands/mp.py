@@ -454,16 +454,21 @@ PL_DETAIL_SECTIONS = OrderedDict([
 # =============================================================================
 
 def zup_months() -> list:
-    """Месяцы, по которым есть начисления зарплаты из ЗУП (data/zup/payroll.parquet)."""
+    """Месяцы РФ с начислением зарплаты: ведомости в базе (payroll) и data/zup/payroll*.parquet."""
+    out = set()
+    try:
+        from payroll.models import PayrollLine
+        out |= set(PayrollLine.objects.filter(owner__report_group="Трендсеттер РФ")
+                   .values_list("period", flat=True).distinct())
+    except Exception:
+        pass
     files = sorted((Path(settings.BASE_DIR) / "data" / "zup").glob("payroll*.parquet"))
-    if not files:
-        return []
     try:
         import pandas as pd
-        return sorted({date(d.year, d.month, 1) for f in files
-                       for d in pd.read_parquet(f, columns=["period"])["period"]})
+        out |= {date(d.year, d.month, 1) for f in files for d in pd.read_parquet(f, columns=["period"])["period"]}
     except Exception:
-        return []
+        pass
+    return sorted(out)
 
 
 def _month_ranges(months) -> str:

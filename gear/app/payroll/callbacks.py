@@ -122,6 +122,8 @@ def register(app):
             df = df.loc[df["owner_id"] == int(company)]
             own = df["cur"].iloc[0] if not df.empty else cur
             cur = own if own in ("AMD", "RUB") else "RUB"
+        elif df["cur"].nunique() > 1:                 # несколько компаний в разных валютах — в рублях
+            cur = "RUB"
         if df.empty:
             return None, cur
         lo, hi = df["period"].min(), df["period"].max()
@@ -250,18 +252,27 @@ def register(app):
         owner = Owners.objects.get(pk=int(owner_id))
         folder = Path(settings.MEDIA_ROOT) / "payroll_inbox" / str(owner.pk)
         folder.mkdir(parents=True, exist_ok=True)
-        out = []
+        targets = []
         for content, fname in sorted(zip(contents, names), key=lambda t: t[1]):
-            target = folder / Path(fname).name
-            target.write_bytes(base64.b64decode(content.split(",", 1)[1]))
-            log = []
-            try:
-                res = load_file(target, owner, log=log.append)
-                color = "yellow" if res["new"] or res["warnings"] else "teal"
-                out.append(dmc.Alert(html.Div([html.Div(line) for line in log]), title=fname, color=color,
-                                     variant="light", mb=8))
-            except Exception as e:
-                out.append(dmc.Alert(f"{type(e).__name__}: {e}", title=fname, color="red", variant="light", mb=8))
+            raw = base64.b64decode(content.split(",", 1)[1])
+            import hashlib
+            target = folder / f"{hashlib.sha1(raw).hexdigest()[:10]}_{Path(fname).name}"   # у ЗУП имена одинаковые
+            target.write_bytes(raw)
+            targets.append(target)
+        from payroll.loader import load_files
+        log = []
+        out = []
+        try:
+            res = load_files(targets, owner, log=log.append)
+            warn = any(r["new"] or r["warnings"] for r in res)
+            out.append(dmc.Alert(html.Div([html.Div(line) for line in log]),
+                                 title=f"Загружено месяцев: {len(res)}", color="yellow" if warn else "teal",
+                                 variant="light", mb=8))
+        except Exception as e:
+            if log:
+                out.append(dmc.Alert(html.Div([html.Div(line) for line in log]), title="Загружено до ошибки",
+                                     color="yellow", variant="light", mb=8))
+            out.append(dmc.Alert(f"{type(e).__name__}: {e}", title="Ошибка", color="red", variant="light", mb=8))
         return out, (n or 0) + 1
 
     @app.callback(Output(f"{P}-loaded", "rowData"), Input(f"{P}-version", "data"))
