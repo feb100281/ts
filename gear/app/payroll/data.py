@@ -53,7 +53,7 @@ def _read() -> pd.DataFrame:
 
 
 def _rates(df: pd.DataFrame) -> np.ndarray:
-    """Курс к рублю на первое число месяца (как в P&L)."""
+    """Курс к рублю на последний день месяца (как в P&L)."""
     out = np.ones(len(df))
     curs = [c for c in df["cur"].unique() if c != "RUB"]
     if not curs:
@@ -65,8 +65,10 @@ def _rates(df: pd.DataFrame) -> np.ndarray:
         return out
     r["date"] = pd.to_datetime(r["date"])
     r["rate"] = r["rate"].astype(float)
-    left = df[["cur", "period"]].reset_index().sort_values("period")
-    m = pd.merge_asof(left, r.sort_values("date"), left_on="period", right_on="date",
+    left = df[["cur", "period"]].reset_index()
+    left["on"] = left["period"] + pd.offsets.MonthEnd(0)          # курс на последний день месяца
+    left = left.sort_values("on")
+    m = pd.merge_asof(left, r.sort_values("date"), left_on="on", right_on="date",
                       left_by="cur", right_by="currency", direction="backward")
     m = m.set_index("index").reindex(df.index)
     vals = np.where(df["cur"] == "RUB", 1.0, m["rate"].to_numpy(dtype=float))
@@ -115,7 +117,8 @@ def _target_rate(periods: pd.Series, cur: str) -> np.ndarray:
         return np.zeros(len(periods))
     r["date"] = pd.to_datetime(r["date"])
     r["rate"] = r["rate"].astype(float)
-    left = pd.DataFrame({"period": periods.to_numpy()}).reset_index().sort_values("period")
+    left = pd.DataFrame({"period": pd.to_datetime(periods.to_numpy()) + pd.offsets.MonthEnd(0)}) \
+        .reset_index().sort_values("period")
     m = pd.merge_asof(left, r.sort_values("date"), left_on="period", right_on="date", direction="backward")
     return m.set_index("index").sort_index()["rate"].fillna(0).to_numpy()
 
