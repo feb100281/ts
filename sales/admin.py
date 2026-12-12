@@ -448,8 +448,9 @@ from .models import RetailSale  # noqa: E402
 
 @admin.register(RetailSale)
 class RetailSaleAdmin(admin.ModelAdmin):
-    list_display = ("doc_date", "kind", "doc_number", "article", "size", "name", "qty", "amount", "amount_novat",
-                    "cost_total", "owner")
+    list_display = ("date_m", "kind_m", "doc_number", "article_m", "name_m", "qty_m", "amount_m", "novat_m",
+                    "cost_m")
+    list_display_links = None
     list_filter = ("owner", "kind", "period")
     search_fields = ("doc_number", "check_number", "article", "barcode", "name")
     date_hierarchy = "doc_date"
@@ -462,6 +463,56 @@ class RetailSaleAdmin(admin.ModelAdmin):
 
     def has_change_permission(self, request, obj=None):
         return False
+
+    @staticmethod
+    def _num(v, d=0):
+        return format_html('<span class="num">{}</span>', f"{v:,.{d}f}".replace(",", "\u00a0"))
+
+    @admin.display(description="Дата", ordering="doc_date")
+    def date_m(self, obj):
+        from django.utils import timezone
+        d = timezone.localtime(obj.doc_date) if timezone.is_aware(obj.doc_date) else obj.doc_date
+        return format_html('<span class="nw">{}</span> <span class="muted">{}</span>', f"{d:%d.%m.%Y}", f"{d:%H:%M}")
+
+    @admin.display(description="Вид", ordering="kind")
+    def kind_m(self, obj):
+        return format_html('<span class="{}">{}</span>', "badge-ret" if obj.kind == "return" else "badge-sale",
+                           obj.get_kind_display())
+
+    @admin.display(description="Артикул · размер", ordering="article")
+    def article_m(self, obj):
+        return format_html('<span class="nw">{}</span>{}', obj.article,
+                           format_html(' <span class="muted">· {}</span>', obj.size) if obj.size else "")
+
+    @admin.display(description="Наименование", ordering="name")
+    def name_m(self, obj):
+        ru = getattr(self, "_ru", {}).get(obj.name)
+        if ru and ru != obj.name:
+            return format_html('{}<br><span class="muted">{}</span>', ru, obj.name)
+        return obj.name
+
+    @admin.display(description="Кол-во", ordering="qty")
+    def qty_m(self, obj):
+        return self._num(obj.qty)
+
+    @admin.display(description="С НДС", ordering="amount")
+    def amount_m(self, obj):
+        return self._num(obj.amount)
+
+    @admin.display(description="Без НДС", ordering="amount_novat")
+    def novat_m(self, obj):
+        return self._num(obj.amount_novat)
+
+    @admin.display(description="Себестоимость", ordering="cost_total")
+    def cost_m(self, obj):
+        return self._num(obj.cost_total)
+
+    def get_changelist_instance(self, request):
+        cl = super().get_changelist_instance(request)
+        names = {o.name for o in cl.result_list}
+        from .models import RetailSaleName
+        self._ru = dict(RetailSaleName.objects.filter(name__in=names).values_list("name", "name_ru"))
+        return cl
 
     def get_urls(self):
         return [

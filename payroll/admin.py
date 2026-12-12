@@ -11,11 +11,15 @@ from django.utils.html import format_html
 from .models import PayrollLine
 
 
+def _num(v):
+    return format_html('<span class="num">{}</span>', f"{v:,.0f}".replace(",", "\u00a0"))
+
+
 @admin.register(PayrollLine)
 class PayrollLineAdmin(admin.ModelAdmin):
     change_list_template = "admin/payroll/payrollline/change_list.html"
     list_display = ("period_m", "name_ru", "position_ru", "department", "accrued_m", "income_tax_m", "net_m",
-                    "cp_m", "owner")
+                    "cp_m")
     list_display_links = ("name_ru",)
     list_filter = ("owner", "period", ("counterparty", admin.EmptyFieldListFilter), "department")
     search_fields = ("name_ru", "name_orig", "position", "position_ru", "tab_no", "counterparty__name")
@@ -26,25 +30,25 @@ class PayrollLineAdmin(admin.ModelAdmin):
 
     @admin.display(description="Месяц", ordering="period")
     def period_m(self, obj):
-        return f"{obj.period:%m.%Y}"
+        return format_html('<span class="nw">{}</span>', f"{obj.period:%m.%Y}")
 
     @admin.display(description="Начислено", ordering="accrued")
     def accrued_m(self, obj):
-        return f"{obj.accrued:,.0f}".replace(",", " ")
+        return _num(obj.accrued)
 
     @admin.display(description="Подоходный", ordering="income_tax")
     def income_tax_m(self, obj):
-        return f"{obj.income_tax:,.0f}".replace(",", " ")
+        return _num(obj.income_tax)
 
     @admin.display(description="На руки")
     def net_m(self, obj):
-        return f"{obj.net:,.0f}".replace(",", " ")
+        return _num(obj.net)
 
-    @admin.display(description="Статус", ordering="counterparty__name")
+    @admin.display(description="Контрагент", ordering="counterparty__name")
     def cp_m(self, obj):
         if obj.counterparty_id:
-            return format_html('<span style="color:#2f6656">✓</span> {}', obj.counterparty.name)
-        return format_html('<b style="color:#b45309">не сопоставлен</b>')
+            return format_html('<span class="badge-ok">✓</span> <span class="muted">{}</span>', obj.counterparty.name)
+        return format_html('<span class="badge-warn">не сопоставлен</span>')
 
     def get_queryset(self, request):
         return super().get_queryset(request).select_related("owner", "counterparty")
