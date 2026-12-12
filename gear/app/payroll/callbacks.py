@@ -80,7 +80,24 @@ def column_defs(level: str, cur: str) -> list[dict]:
     return head + body
 
 
+MANAGE_PERM = "payroll.change_payrollline"          # загрузка и сопоставление; просмотр — без вкладок
+
+
+def can_manage(kw: dict) -> bool:
+    user = kw.get("user") or getattr(kw.get("request"), "user", None)
+    return bool(user and user.is_authenticated and (user.is_superuser or user.has_perm(MANAGE_PERM)))
+
+
 def register(app):
+
+    @app.callback(
+        Output(f"{P}-tab-match", "style"), Output(f"{P}-tab-upload", "style"),
+        Output(f"{P}-match-wrap", "style"), Output(f"{P}-upload-wrap", "style"),
+        Input(f"{P}-version", "data"),
+    )
+    def access(_v, **kw):
+        show = {} if can_manage(kw) else {"display": "none"}
+        return show, show, show, show
 
     # ---------------------------------------------------------------- компании, период
     @app.callback(
@@ -130,7 +147,7 @@ def register(app):
         Input(f"{P}-company", "value"), Input(f"{P}-dates", "value"), Input(f"{P}-currency", "value"),
         Input(f"{P}-version", "data"),
     )
-    def summary(company, dates, cur, _v):
+    def summary(company, dates, cur, _v, **kw):
         df, d1, d2, x = _slice(company, dates, cur)
         k = data.kpis(x)
         cur = cur or "AMD"
@@ -154,7 +171,7 @@ def register(app):
         un = data.unmatched(df, company)
         n_un = un["person_key"].nunique() if not un.empty else 0
         alert = None
-        if n_un:
+        if n_un and can_manage(kw):
             alert = dmc.Alert(
                 f"{n_un} сотрудник(ов) не сопоставлены с контрагентами — их зарплата всё равно попадает в P&L, "
                 "но без привязки к контрагенту и договору. Откройте вкладку «Сопоставление».",
@@ -220,9 +237,11 @@ def register(app):
         Input(f"{P}-upload", "contents"), State(f"{P}-upload", "filename"), State(f"{P}-up-company", "value"),
         State(f"{P}-bump-up", "data"), prevent_initial_call=True,
     )
-    def upload(contents, names, owner_id, n):
+    def upload(contents, names, owner_id, n, **kw):
         if not contents:
             return no_update, no_update
+        if not can_manage(kw):
+            return dmc.Alert("Нет прав на загрузку ведомостей.", color="red", variant="light"), no_update
         if not owner_id:
             return dmc.Alert("Сначала выберите компанию.", color="red", variant="light"), no_update
         from django.conf import settings
@@ -282,9 +301,11 @@ def register(app):
         State(f"{P}-match", "rowData"), State(f"{P}-options", "data"), State(f"{P}-bump-match", "data"),
         prevent_initial_call=True,
     )
-    def save(_s, _r, rows, lookup, n):
+    def save(_s, _r, rows, lookup, n, **kw):
         from payroll.loader import rematch
         from payroll.models import PayrollLine
+        if not can_manage(kw):
+            return dmc.Alert("Нет прав на сопоставление.", color="red", variant="light", mb=10), no_update
         if ctx.triggered_id == f"{P}-rematch":
             k = rematch()
             return dmc.Alert(f"Найдено автоматически: {k} строк.", color="teal", variant="light", mb=10), (n or 0) + 1

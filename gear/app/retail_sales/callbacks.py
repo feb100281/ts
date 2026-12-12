@@ -225,6 +225,14 @@ def register(app):
         return dcc.send_bytes(content, fname)
 
     # ---------------------------------------------------------------- загрузка файла продаж
+    def can_upload(kw: dict) -> bool:
+        user = kw.get("user") or getattr(kw.get("request"), "user", None)
+        return bool(user and user.is_authenticated and (user.is_superuser or user.has_perm("sales.change_retailsale")))
+
+    @app.callback(Output("rs-up-open", "style"), Input("rs-version", "data"))
+    def up_access(_v, **kw):
+        return {} if can_upload(kw) else {"display": "none"}
+
     @app.callback(
         Output("rs-up-modal", "opened"), Output("rs-up-tick", "disabled"),
         Input("rs-up-open", "n_clicks"), prevent_initial_call=True,
@@ -237,12 +245,14 @@ def register(app):
         Input("rs-upload", "contents"), State("rs-upload", "filename"), State("rs-up-force", "checked"),
         prevent_initial_call=True,
     )
-    def up_file(contents, name, force):
+    def up_file(contents, name, force, **kw):
         import base64
         import dash_mantine_components as dmc
         from sales.retail_upload import start
         if not contents:
             return no_update
+        if not can_upload(kw):
+            return dmc.Alert("Нет прав на загрузку продаж.", color="red", variant="light", radius=0)
         ok, msg = start(name, base64.b64decode(contents.split(",", 1)[1]), force=bool(force), who="дашборд")
         return dmc.Alert(msg + (". Ход — в журнале ниже." if ok else ""), color="teal" if ok else "red",
                          variant="light", radius=0)

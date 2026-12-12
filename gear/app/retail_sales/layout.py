@@ -61,6 +61,7 @@ def header():
             ]),
             dmc.Group(gap=8, children=[
                 dmc.Button("Загрузить продажи", id="rs-up-open", variant="light", color="teal", size="sm",
+                           style={"display": "none"},
                            leftSection=DashIconify(icon="solar:upload-minimalistic-linear", width=16)),
                 dmc.Button("Обновить данные", id="rs-refresh", variant="default", size="sm",
                            leftSection=DashIconify(icon="solar:refresh-linear", width=16)),
