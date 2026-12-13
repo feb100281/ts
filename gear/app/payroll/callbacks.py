@@ -34,7 +34,7 @@ def _records(df: pd.DataFrame, money=()) -> list[dict]:
         if c in out.columns:
             out[c + "_label"] = out[c].map(_mlabel)
             out[c] = out[c].dt.strftime("%Y-%m-%d")
-    return out.where(pd.notna(out), None).to_dict("records")
+    return out.astype(object).where(pd.notna(out), None).to_dict("records")
 
 
 def _period_text(d1, d2) -> str:
@@ -303,7 +303,7 @@ def register(app):
             r["rid"] = f"{r['owner_id']}|{r['person_key']}"
             choices = list(opts.get(r["owner_id"], []))
             cur = None
-            if r.get("cp_id"):
+            if r.get("cp_id") is not None and pd.notna(r["cp_id"]):
                 cur = next((lbl for cp, _ct, lbl in choices if cp == int(r["cp_id"])), None)
                 if cur is None:                          # привязан к контрагенту без трудового договора
                     cur = f"{r.get('cp') or ''} · без трудового договора"
