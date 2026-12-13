@@ -44,8 +44,13 @@ cd "$HOME_DIR/ts" && {
     --exclude='.venv' --exclude='venv' --exclude='node_modules' --exclude='__pycache__' --exclude='.cache' f7
 
 # --- сервер: настройки, расписания, служебные файлы
-tar czf "$SRV/server_conf.tgz" --ignore-failed-read /etc/systemd/system /usr/local/etc/xray /etc/nginx 2>/dev/null
+tar czf "$SRV/server_conf.tgz" --ignore-failed-read /etc/systemd/system /usr/local/etc/xray /etc/nginx \
+    /etc/cron.d /usr/local/bin 2>/dev/null
 crontab -u "$OWNER" -l > "$SRV/crontab.txt" 2>/dev/null || true
+crontab -u root -l > "$SRV/crontab_root.txt" 2>/dev/null || true
+# скрипты вне ~/ts (например, /opt/wb_jobs — задание wb-balance), без виртуальных окружений
+[ -d /opt ] && tar czf "$SRV/opt.tgz" --ignore-failed-read --exclude='venv' --exclude='.venv' \
+    --exclude='__pycache__' --exclude='node_modules' -C / opt 2>/dev/null
 tar czf "$SRV/home_extra.tgz" --ignore-failed-read -C "$HOME_DIR" wb_cron.txt wb_units.txt wb_timers.txt wb_jobs.tgz dataroom 2>/dev/null
 
 chown -R "$OWNER:$OWNER" "$ROOT"
