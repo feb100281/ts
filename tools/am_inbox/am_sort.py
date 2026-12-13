@@ -401,7 +401,8 @@ def is_service(rel: Path) -> bool:
 
 def is_junk(path: Path) -> bool:
     n = path.name
-    return n.startswith(".") or n.startswith("~$") or n.startswith(".~lock") or n == JOURNAL
+    return (n.startswith(".") or n.startswith("~$") or n.startswith(".~lock") or n in (JOURNAL, "Icon\r", "Icon")
+            or path.suffix.lower() in (".command", ".app"))           # кнопки и служебные файлы Finder
 
 
 def remove_empty(root: Path) -> int:
