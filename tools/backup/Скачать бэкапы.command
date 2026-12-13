@@ -1,7 +1,7 @@
 #!/bin/bash
-# Кнопка: скачать свежие копии сервера 82.202.197.94 в «Документы/Backup ТРЕНДСЕТТЕР».
+# Кнопка: скачать свежие копии сервера dvprojects (ts, f7, server) в «Документы/Backup».
 clear
-DEST="$HOME/Documents/Backup ТРЕНДСЕТТЕР"
+DEST="$HOME/Documents/Backup"
 mkdir -p "$DEST"
 rsync -avP daria@82.202.197.94:~/backups/ "$DEST/"
 echo

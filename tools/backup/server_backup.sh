@@ -1,52 +1,60 @@
 #!/bin/bash
-# Еженедельная копия сервера: базы, .env, загруженные файлы, файлы вне git, настройки.
-# Запускается таймером ts-backup.timer от root. Хранит последние KEEP копий.
+# Еженедельная копия сервера dvprojects по проектам:
+#   ~/backups/ts/ДАТА      — база ts, .env, загруженные файлы, файлы вне git
+#   ~/backups/f7/ДАТА      — папка f7 и базы с «f7» в имени
+#   ~/backups/server/ДАТА  — настройки сервера, прочие базы, служебные файлы
+# Запускается таймером ts-backup.timer от root. Хранит последние KEEP копий каждого проекта.
 set -uo pipefail
 
 HOME_DIR="${HOME_DIR:-/home/daria}"
 OWNER="${OWNER:-daria}"
 KEEP="${KEEP:-4}"
-DEST_ROOT="$HOME_DIR/backups"
-DEST="$DEST_ROOT/$(date +%F)"
-LOG="$DEST/backup.log"
+ROOT="$HOME_DIR/backups"
+DAY="$(date +%F)"
+TS="$ROOT/ts/$DAY"; F7="$ROOT/f7/$DAY"; SRV="$ROOT/server/$DAY"
+mkdir -p "$TS" "$F7" "$SRV"
+exec > >(tee -a "$SRV/backup.log") 2>&1
+echo "== $(date '+%F %T') копия сервера"
 
-mkdir -p "$DEST"
-exec > >(tee -a "$LOG") 2>&1
-echo "== $(date '+%F %T') копия в $DEST"
+TS_DB="$(grep -E '^DB_NAME=' "$HOME_DIR/ts/.env" | head -1 | cut -d= -f2- | tr -d '\"'"'"' ')"
 
-# --- базы PostgreSQL (сырые выгрузки WB — без данных, их можно выкачать заново)
-sudo -u postgres pg_dumpall --globals-only > "$DEST/pg_globals.sql" || echo "!! pg_globals"
-for db in $(sudo -u postgres psql -Atc "SELECT datname FROM pg_database WHERE NOT datistemplate AND datname <> 'postgres'"); do
-    echo "-- база $db"
-    sudo -u postgres pg_dump -Fc -d "$db" --exclude-table-data='wb_raw.*' -f "/tmp/${db}.dump" \
-        && mv "/tmp/${db}.dump" "$DEST/${db}.dump" || echo "!! база $db не сохранена"
-done
-
-# --- проект ts: секреты, загруженные файлы, мелкие данные, файлы вне git
-cd "$HOME_DIR/ts" && {
-    tar czf "$DEST/ts_files.tgz" --ignore-failed-read -C "$HOME_DIR" ts/.env ts/media ts/data/zup ts/data/lots ts/logs
-    git ls-files --others --exclude-standard -z | tar czf "$DEST/ts_untracked.tgz" --null -T -
-    git status --short > "$DEST/ts_git_status.txt"; git diff > "$DEST/ts_git_uncommitted.diff"
+dump() {                                     # база → файл; сырые выгрузки WB без данных
+    sudo -u postgres pg_dump -Fc -d "$1" --exclude-table-data='wb_raw.*' -f "/tmp/$1.dump" \
+        && mv "/tmp/$1.dump" "$2/$1.dump" && echo "-- база $1 → $2" || echo "!! база $1 не сохранена"
 }
 
-# --- другие проекты в домашней папке (без виртуальных окружений и кэшей)
-for p in f7 dataroom; do
-    [ -d "$HOME_DIR/$p" ] && tar czf "$DEST/${p}.tgz" -C "$HOME_DIR" \
-        --exclude='.venv' --exclude='venv' --exclude='node_modules' --exclude='__pycache__' --exclude='.cache' "$p"
+# --- базы PostgreSQL
+sudo -u postgres pg_dumpall --globals-only > "$SRV/pg_globals.sql" || echo "!! роли и права"
+for db in $(sudo -u postgres psql -Atc "SELECT datname FROM pg_database WHERE NOT datistemplate AND datname <> 'postgres'"); do
+    if [ "$db" = "$TS_DB" ]; then dump "$db" "$TS"
+    elif [[ "$db" == *f7* ]]; then dump "$db" "$F7"
+    else dump "$db" "$SRV"; fi
 done
-tar czf "$DEST/home_extra.tgz" --ignore-failed-read -C "$HOME_DIR" wb_cron.txt wb_units.txt wb_timers.txt wb_jobs.tgz 2>/dev/null
 
-# --- настройки сервера
-tar czf "$DEST/server_conf.tgz" --ignore-failed-read /etc/systemd/system /usr/local/etc/xray /etc/nginx 2>/dev/null
-crontab -u "$OWNER" -l > "$DEST/crontab.txt" 2>/dev/null || true
+# --- ts: секреты, загруженные файлы, мелкие данные, файлы вне git
+cd "$HOME_DIR/ts" && {
+    tar czf "$TS/ts_files.tgz" --ignore-failed-read -C "$HOME_DIR" ts/.env ts/media ts/data/zup ts/data/lots ts/logs
+    git ls-files --others --exclude-standard -z | tar czf "$TS/ts_untracked.tgz" --null -T -
+    git status --short > "$TS/git_status.txt"; git diff > "$TS/git_uncommitted.diff"
+}
 
-chown -R "$OWNER:$OWNER" "$DEST"
-chmod -R go-rwx "$DEST"
-du -sh "$DEST"
+# --- f7 (без виртуальных окружений и кэшей)
+[ -d "$HOME_DIR/f7" ] && tar czf "$F7/f7.tgz" -C "$HOME_DIR" \
+    --exclude='.venv' --exclude='venv' --exclude='node_modules' --exclude='__pycache__' --exclude='.cache' f7
 
-# --- старые копии: оставляем последние KEEP
-ls -1d "$DEST_ROOT"/20??-??-?? 2>/dev/null | sort | head -n -"$KEEP" | while read -r old; do
-    mkdir -p "$DEST_ROOT/_old" && mv "$old" "$DEST_ROOT/_old/" && echo "-- старая копия перенесена: $old"
+# --- сервер: настройки, расписания, служебные файлы
+tar czf "$SRV/server_conf.tgz" --ignore-failed-read /etc/systemd/system /usr/local/etc/xray /etc/nginx 2>/dev/null
+crontab -u "$OWNER" -l > "$SRV/crontab.txt" 2>/dev/null || true
+tar czf "$SRV/home_extra.tgz" --ignore-failed-read -C "$HOME_DIR" wb_cron.txt wb_units.txt wb_timers.txt wb_jobs.tgz dataroom 2>/dev/null
+
+chown -R "$OWNER:$OWNER" "$ROOT"
+chmod -R go-rwx "$ROOT"
+du -sh "$TS" "$F7" "$SRV"
+
+# --- старые копии: в каждом проекте оставляем последние KEEP
+for p in ts f7 server; do
+    ls -1d "$ROOT/$p"/20??-??-?? 2>/dev/null | sort | head -n -"$KEEP" | while read -r old; do
+        rm -rf "$old" && echo "-- удалена старая копия: $old"
+    done
 done
-rm -rf "$DEST_ROOT/_old"
 echo "== готово $(date '+%F %T')"
