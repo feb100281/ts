@@ -1,0 +1,8 @@
+[Unit]
+Description=Еженедельная копия сервера (базы, файлы, настройки)
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /home/daria/ts/tools/backup/server_backup.sh
+Nice=10
+IOSchedulingClass=idle

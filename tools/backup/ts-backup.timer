@@ -1,0 +1,9 @@
+[Unit]
+Description=Копия сервера по воскресеньям в 05:30 МСК
+
+[Timer]
+OnCalendar=Sun *-*-* 05:30:00 Europe/Moscow
+Persistent=true
+
+[Install]
+WantedBy=timers.target
