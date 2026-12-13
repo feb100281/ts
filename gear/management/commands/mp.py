@@ -2497,10 +2497,12 @@ def build_treasury(ws, bank_rows, wb_row, report_date, as_of=None, deposit_balan
     bank_rows — строки витрины treasury с block='BANK'
     wb_row    — строка витрины treasury с block='WB' (или None)
     Поля строки: block, name, currency, status, inflow, outflow, balance,
-                 transit, balance_no_transit, as_of
+                 transit, balance_no_transit, as_of, native, fx
+    Валютный счёт: balance — остаток в валюте счёта (native) по курсу на дату,
+    fx — курсовая разница к оборотам по курсам дат операций.
     """
     sheet_setup(ws, landscape=False)
-    ncols = 8
+    ncols = 10
     with_wb = _scope.has_ru(_PACK["scope"])           # без РФ — нет WB и денег в пути
     
     def status_rank(row):
@@ -2521,7 +2523,7 @@ def build_treasury(ws, bank_rows, wb_row, report_date, as_of=None, deposit_balan
               % as_of.strftime("%d.%m.%Y"),
     )
 
-    for i, w in enumerate([3, 44, 16, 30, 16, 16, 16, 4], start=1):
+    for i, w in enumerate([3, 44, 10, 18, 16, 16, 16, 18, 15, 4], start=1):
         ws.column_dimensions[get_column_letter(i)].width = w
 
     f_section = Font(name=FONT, size=10, bold=True, color=TEXT)
@@ -2638,7 +2640,8 @@ def build_treasury(ws, bank_rows, wb_row, report_date, as_of=None, deposit_balan
     r = section(r, "РАСШИФРОВКА ПО БАНКОВСКИМ СЧЕТАМ")
 
     headers = [(2, "Банковский счёт"), (3, "Валюта"), (4, "Статус"),
-               (5, "Поступления"), (6, "Расход"), (7, "Остаток")]
+               (5, "Поступления"), (6, "Расход"), (7, "Остаток"),
+               (8, "Остаток в валюте счёта"), (9, "Курсовая разница")]
     for col, h in headers:
         align = "left" if col == 2 else ("center" if col in (3, 4) else "right")
         write(ws, r, col, h, font=f_hdr, fillc=NAVY, align=align,
@@ -2681,6 +2684,16 @@ def build_treasury(ws, bank_rows, wb_row, report_date, as_of=None, deposit_balan
                   border=B_BOTTOM, align="right")
             write(ws, r, 7, _f(row[6]), font=f_bold_num, fmt=FMT_MONEY,
                   border=B_BOTTOM, align="right")
+            native = row[10] if len(row) > 10 else None
+            fx = row[11] if len(row) > 11 else None
+            if native is not None:
+                write(ws, r, 8, float(native), font=f_label, border=B_BOTTOM, align="right",
+                      fmt='#,##0.00" %s"' % (row[2] or ""))
+                write(ws, r, 9, _f(fx), font=f_income if (fx or 0) >= 0 else f_expense,
+                      fmt=FMT_MONEY, border=B_BOTTOM, align="right")
+            else:
+                for cc in (8, 9):
+                    ws.cell(row=r, column=cc).border = B_BOTTOM
             ws.cell(row=r, column=ncols).border = B_BOTTOM
             ws.row_dimensions[r].height = 17
             r += 1
@@ -2692,10 +2705,10 @@ def build_treasury(ws, bank_rows, wb_row, report_date, as_of=None, deposit_balan
     last_bank_row = r - 1
     write(ws, r, 2, "ИТОГО ПО СЧЕТАМ", font=f_label_b, fillc=TOTAL_ROW,
           border=B_TOTAL, align="left", indent=1)
-    for cc in (3, 4, ncols):
+    for cc in (3, 4, 8, ncols):
         ws.cell(row=r, column=cc).fill = fill(TOTAL_ROW)
         ws.cell(row=r, column=cc).border = B_TOTAL
-    for col, colour in ((5, INCOME), (6, EXPENSE), (7, TEXT)):
+    for col, colour in ((5, INCOME), (6, EXPENSE), (7, TEXT), (9, TEXT)):
         formula = ("=SUM(%s%d:%s%d)" % (get_column_letter(col), first_bank_row,
                                         get_column_letter(col), last_bank_row)
                    if bank_rows else 0)
@@ -2704,7 +2717,15 @@ def build_treasury(ws, bank_rows, wb_row, report_date, as_of=None, deposit_balan
               fmt=FMT_MONEY, fillc=TOTAL_ROW, border=B_TOTAL, align="right")
     ws.row_dimensions[r].height = 19
     bank_total_row = r
-    r += 2
+    r += 1
+    if any(len(x) > 10 and x[10] is not None for x in bank_rows):
+        write(ws, r, 2, "Валютные счета: остаток — по выпискам в валюте счёта, пересчитан по курсу ЦБ на дату "
+              "отчёта. Поступления и расход — по курсам дат операций; разница между ними и остатком — "
+              "курсовая разница (переоценка), не движение денег.", font=f_note, align="left", indent=1, wrap=True)
+        ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=ncols - 1)
+        ws.row_dimensions[r].height = 30
+        r += 1
+    r += 1
 
     # сводка ссылается на итог расшифровки — цифры не разъезжаются
     ws.cell(row=first_sum_row, column=3).value = "=G%d" % bank_total_row

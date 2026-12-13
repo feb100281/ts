@@ -194,7 +194,7 @@ def prepare(con, key: str):
             FROM pg.public.ba_balance_csv t
             ASOF LEFT JOIN scope_rate r ON t.date_from::DATE >= r.d
             WHERE t.acc_id IN (SELECT bs_acc_id FROM scope_bankaccount WHERE upper(currency) <> '{cur}')""")
-    con.execute(f"CREATE OR REPLACE TEMP TABLE scope_flags AS SELECT {ru_only} AS has_ru")
+    con.execute(f"CREATE OR REPLACE TEMP TABLE scope_flags AS SELECT {ru_only} AS has_ru, '{cur}' AS currency")
     # НДС розницы: в валюте пакета (своя валюта компании или рубли по курсу ЦБ на дату)
     con.execute("""
         CREATE OR REPLACE TEMP TABLE scope_rates_all AS

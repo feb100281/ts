@@ -23,6 +23,8 @@ def _treasury(as_of: date):
     from gear.management.commands import mp
     with get_duckdb_conn_with_opt(ro=True) as con:
         p = {"date_from": as_of}
+        # без ScopedCon: пакет РФ в рублях (treasury.txt читает валюту пакета из scope_flags)
+        con.execute("CREATE OR REPLACE TEMP TABLE scope_flags AS SELECT TRUE AS has_ru, 'RUB' AS currency")
         con.execute(mp.read_sql("treasury.txt"), parameters=p)
         rows = con.execute("SELECT * FROM treasury").fetchall()
         con.execute(mp.read_sql("deposits.txt"), parameters=p)
