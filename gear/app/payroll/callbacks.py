@@ -299,6 +299,7 @@ def register(app):
         lookup = {}
         rows = _records(un, ["accrued"])
         for r in rows:
+            r["rid"] = f"{r['owner_id']}|{r['person_key']}"
             choices = opts.get(r["owner_id"], [])
             r["size_options"] = [""] + [lbl for _cp, _ct, lbl in choices]
             r["choice"] = ""
@@ -307,12 +308,26 @@ def register(app):
         return rows, lookup
 
     @app.callback(
+        Output(f"{P}-picks", "data"),
+        Input(f"{P}-match", "cellValueChanged"), Input(f"{P}-bump-match", "data"), State(f"{P}-picks", "data"),
+    )
+    def picks(changed, _saved, cur):
+        if ctx.triggered_id == f"{P}-bump-match":
+            return {}                                   # после сохранения выбор сброшен
+        cur = dict(cur or {})
+        for ch in (changed if isinstance(changed, list) else [changed] if changed else []):
+            d = ch.get("data") or {}
+            if d.get("rid"):
+                cur[d["rid"]] = d.get("choice") or ""
+        return cur
+
+    @app.callback(
         Output(f"{P}-match-msg", "children"), Output(f"{P}-bump-match", "data"),
         Input(f"{P}-save", "n_clicks"), Input(f"{P}-rematch", "n_clicks"),
-        State(f"{P}-match", "rowData"), State(f"{P}-options", "data"), State(f"{P}-bump-match", "data"),
+        State(f"{P}-picks", "data"), State(f"{P}-options", "data"), State(f"{P}-bump-match", "data"),
         prevent_initial_call=True,
     )
-    def save(_s, _r, rows, lookup, n, **kw):
+    def save(_s, _r, picks, lookup, n, **kw):
         from payroll.loader import rematch
         from payroll.models import PayrollLine
         if not can_manage(kw):
@@ -321,14 +336,16 @@ def register(app):
             k = rematch()
             return dmc.Alert(f"Найдено автоматически: {k} строк.", color="teal", variant="light", mb=10), (n or 0) + 1
         done = 0
-        for r in rows or []:
-            pick = (lookup or {}).get(f"{r['owner_id']}|{r.get('choice') or ''}")
+        for rid, choice in (picks or {}).items():
+            owner_id, key = rid.split("|", 1)
+            pick = (lookup or {}).get(f"{owner_id}|{choice or ''}")
             if not pick:
                 continue
-            PayrollLine.objects.filter(owner_id=r["owner_id"], person_key=r["person_key"]).update(
+            PayrollLine.objects.filter(owner_id=int(owner_id), person_key=key).update(
                 counterparty_id=pick[0], contract_id=pick[1])
             done += 1
         if not done:
-            return dmc.Alert("Не выбрано ни одного контрагента.", color="gray", variant="light", mb=10), no_update
+            return dmc.Alert("Не выбрано ни одного контрагента: кликните в жёлтую ячейку «Контрагент», выберите из "
+                             "списка и нажмите «Сохранить».", color="gray", variant="light", mb=10), no_update
         return (dmc.Alert(f"Сохранено: {done} сотрудник(ов). Привязка применена ко всем их месяцам.",
                           color="teal", variant="light", mb=10), (n or 0) + 1)

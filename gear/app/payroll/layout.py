@@ -176,7 +176,7 @@ def match_tab():
             ]),
         ]),
         html.Div(id=f"{P}-match-msg"),
-        dag.AgGrid(id=f"{P}-match", rowData=[], columnDefs=[
+        dag.AgGrid(id=f"{P}-match", rowData=[], getRowId="params.data.rid", columnDefs=[
             {"field": "company", "headerName": "Компания", "minWidth": 170},
             {"field": "name_ru", "headerName": "ФИО в ведомости", "minWidth": 200, "pinned": "left"},
             {"field": "name_orig", "headerName": "Оригинал", "minWidth": 200},
@@ -202,6 +202,7 @@ def build():
             dcc.Store(id=f"{P}-version", data=0),
             dcc.Store(id=f"{P}-search-sink"),
             dcc.Store(id=f"{P}-options"),
+            dcc.Store(id=f"{P}-picks", data={}),
             dcc.Store(id=f"{P}-bump-up", data=0),
             dcc.Store(id=f"{P}-bump-match", data=0),
             dcc.Download(id=f"{P}-download"),
