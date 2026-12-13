@@ -48,6 +48,11 @@ def money(v):
     return f"{v:,.2f}".replace(",", " ")
 
 
+
+def _no_ops(obj) -> bool:
+    """Выписка без операций: строк нет, начальный остаток равен конечному."""
+    return obj.bb is not None and obj.eb is not None and obj.bb == obj.eb
+
 def badge(text, tone="slate"):
     tones = {
         "slate": ("#0f172a", "rgba(148,163,184,.25)"),
@@ -830,7 +835,7 @@ class BankStatementsAdmin(admin.ModelAdmin):
     def period(self, obj):
         if obj.start and obj.finish:
             rows = getattr(obj, "rows", 0) or 0
-            status_txt = "загружено" if rows > 0 else "не обработано"
+            status_txt = "загружено" if rows > 0 else ("нет операций" if _no_ops(obj) else "не обработано")
             return format_html(
                 '<div style="display:flex;flex-direction:column;gap:2px;line-height:1.15;">'
                 '<div style="font-weight:800;">{} — {}</div>'
@@ -856,6 +861,8 @@ class BankStatementsAdmin(admin.ModelAdmin):
         # Если выписка ещё не обработана (нет строк)
         rows = getattr(obj, "rows", None)
         if rows is not None and rows == 0:
+            if _no_ops(obj):
+                return badge("✅ нет операций", "green")
             return badge("⏳ не обработано", "amber")
 
         # Считаем «плохие» строки (хотя бы одно из полей пустое)
