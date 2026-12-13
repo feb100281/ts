@@ -32,10 +32,11 @@ for db in $(sudo -u postgres psql -Atc "SELECT datname FROM pg_database WHERE NO
 done
 
 # --- ts: секреты, загруженные файлы, мелкие данные, файлы вне git
+G="sudo -u $OWNER git -C $HOME_DIR/ts"           # git — от владельца репозитория, не от root
 cd "$HOME_DIR/ts" && {
     tar czf "$TS/ts_files.tgz" --ignore-failed-read -C "$HOME_DIR" ts/.env ts/media ts/data/zup ts/data/lots ts/logs
-    git ls-files --others --exclude-standard -z | tar czf "$TS/ts_untracked.tgz" --null -T -
-    git status --short > "$TS/git_status.txt"; git diff > "$TS/git_uncommitted.diff"
+    $G ls-files --others --exclude-standard -z | tar czf "$TS/ts_untracked.tgz" --null -T -
+    $G status --short > "$TS/git_status.txt"; $G diff > "$TS/git_uncommitted.diff"
 }
 
 # --- f7 (без виртуальных окружений и кэшей)
