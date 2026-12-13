@@ -6,7 +6,7 @@ from pathlib import Path
 
 import dash_mantine_components as dmc
 import pandas as pd
-from dash import Input, Output, State, ctx, dcc, html, no_update
+from dash import Input, Output, State, dcc, html, no_update
 from dash_iconify import DashIconify
 
 from ..retail_sales.callbacks import _money, _n, _pct
@@ -103,10 +103,10 @@ def register(app):
     @app.callback(
         Output(f"{P}-company", "data"), Output(f"{P}-up-company", "data"), Output(f"{P}-version", "data"),
         Input(f"{P}-refresh", "n_clicks"), Input(f"{P}-bump-up", "data"), Input(f"{P}-bump-match", "data"),
-        State(f"{P}-version", "data"),
+        Input(f"{P}-bump-rematch", "data"), State(f"{P}-version", "data"),
     )
-    def refresh(n, _b1, _b2, v):
-        df = data.load(force=bool(n or _b1 or _b2))
+    def refresh(n, _b1, _b2, _b3, v):
+        df = data.load(force=bool(n or _b1 or _b2 or _b3))
         from corporate.models import Owners
         allc = [{"value": str(o.id), "label": o.name} for o in Owners.objects.order_by("name")]
         return [{"value": c["value"], "label": c["label"]} for c in data.companies(df)], allc, (v or 0) + 1
@@ -307,45 +307,54 @@ def register(app):
                 lookup[f"{r['owner_id']}|{lbl}"] = [cp, ct]
         return rows, lookup
 
+    # в django-plotly-dash глобальный dash.ctx недоступен — каждая кнопка отдельным колбэком
     @app.callback(
         Output(f"{P}-picks", "data"),
-        Input(f"{P}-match", "cellValueChanged"), Input(f"{P}-bump-match", "data"), State(f"{P}-picks", "data"),
+        Input(f"{P}-match", "cellValueChanged"), State(f"{P}-picks", "data"),
+        prevent_initial_call=True,
     )
-    def picks(changed, _saved, cur):
-        if ctx.triggered_id == f"{P}-bump-match":
-            return {}                                   # после сохранения выбор сброшен
+    def picks(changed, cur):
         cur = dict(cur or {})
         for ch in (changed if isinstance(changed, list) else [changed] if changed else []):
-            d = ch.get("data") or {}
+            d = (ch or {}).get("data") or {}
             if d.get("rid"):
                 cur[d["rid"]] = d.get("choice") or ""
         return cur
 
     @app.callback(
         Output(f"{P}-match-msg", "children"), Output(f"{P}-bump-match", "data"),
-        Input(f"{P}-save", "n_clicks"), Input(f"{P}-rematch", "n_clicks"),
+        Input(f"{P}-save", "n_clicks"),
         State(f"{P}-picks", "data"), State(f"{P}-options", "data"), State(f"{P}-bump-match", "data"),
         prevent_initial_call=True,
     )
-    def save(_s, _r, picks, lookup, n, **kw):
-        from payroll.loader import rematch
+    def save(_s, picks, lookup, n, **kw):
         from payroll.models import PayrollLine
         if not can_manage(kw):
             return dmc.Alert("Нет прав на сопоставление.", color="red", variant="light", mb=10), no_update
-        if ctx.triggered_id == f"{P}-rematch":
-            k = rematch()
-            return dmc.Alert(f"Найдено автоматически: {k} строк.", color="teal", variant="light", mb=10), (n or 0) + 1
         done = 0
         for rid, choice in (picks or {}).items():
             owner_id, key = rid.split("|", 1)
             pick = (lookup or {}).get(f"{owner_id}|{choice or ''}")
             if not pick:
                 continue
-            PayrollLine.objects.filter(owner_id=int(owner_id), person_key=key).update(
-                counterparty_id=pick[0], contract_id=pick[1])
-            done += 1
+            done += PayrollLine.objects.filter(owner_id=int(owner_id), person_key=key,
+                                               counterparty__isnull=True).update(
+                counterparty_id=pick[0], contract_id=pick[1]) and 1
         if not done:
             return dmc.Alert("Не выбрано ни одного контрагента: кликните в жёлтую ячейку «Контрагент», выберите из "
                              "списка и нажмите «Сохранить».", color="gray", variant="light", mb=10), no_update
         return (dmc.Alert(f"Сохранено: {done} сотрудник(ов). Привязка применена ко всем их месяцам.",
                           color="teal", variant="light", mb=10), (n or 0) + 1)
+
+    @app.callback(
+        Output(f"{P}-rematch-msg", "children"), Output(f"{P}-bump-rematch", "data"),
+        Input(f"{P}-rematch", "n_clicks"), State(f"{P}-bump-rematch", "data"),
+        prevent_initial_call=True,
+    )
+    def rematch_btn(_r, n, **kw):
+        from payroll.loader import rematch
+        if not can_manage(kw):
+            return dmc.Alert("Нет прав на сопоставление.", color="red", variant="light", mb=10), no_update
+        k = rematch()
+        return dmc.Alert(f"Найдено автоматически: {k} строк.", color="teal" if k else "gray", variant="light",
+                         mb=10), (n or 0) + 1
