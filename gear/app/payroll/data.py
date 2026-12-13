@@ -10,6 +10,7 @@ import pandas as pd
 from .config import MONEY, SIG_EVERY
 
 _cache: dict = {"at": 0.0, "sig": None, "df": None}
+NO_PERSON = "Без разбивки по сотрудникам"
 RAW = ["accrued", "base", "hourly", "other", "vacation", "sick", "final", "income_tax", "pension", "stamp",
        "insurance", "withheld_other", "paid", "to_pay", "employer"]
 
@@ -47,7 +48,7 @@ def _read() -> pd.DataFrame:
     df["cur"] = df["cur"].fillna("RUB").str.upper()
     df["name"] = df["cp"].fillna(df["name_ru"].where(df["name_ru"] != "", df["name_orig"]))
     df["position_ru"] = df["position_ru"].where(df["position_ru"] != "", df["position"])
-    df["matched"] = df["counterparty_id"].notna()
+    df["matched"] = df["counterparty_id"].notna() | (df["name_orig"] == NO_PERSON)   # взносы без сотрудника
     df["rate"] = _rates(df)
     return df
 

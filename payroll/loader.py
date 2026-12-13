@@ -217,7 +217,7 @@ def _write(owner, period, specs, files, warnings, log) -> dict:
     objs, new = [], []
     for sp in specs:
         cp, ct, why = matcher.match(sp["key"], sp["name_ru"], sp.get("card", ""))
-        if cp is None:
+        if cp is None and sp["name"] != "Без разбивки по сотрудникам":
             new.append(f"{sp['name_ru']} ({why})")
         m = sp["money"]
         objs.append(PayrollLine(

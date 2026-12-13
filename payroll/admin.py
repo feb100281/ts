@@ -105,9 +105,11 @@ class PayrollLineAdmin(admin.ModelAdmin):
         from corporate.models import Owners
         months = (PayrollLine.objects.values("owner__name", "period")
                   .annotate(rows=Count("id"), accrued=Sum("accrued"), tax=Sum("income_tax"),
-                            new=Count("id", filter=Q(counterparty__isnull=True)))
+                            new=Count("id", filter=Q(counterparty__isnull=True)
+                                      & ~Q(name_orig="Без разбивки по сотрудникам")))
                   .order_by("-period", "owner__name")[:36])
         unmatched = (PayrollLine.objects.filter(counterparty__isnull=True)
+                     .exclude(name_orig="Без разбивки по сотрудникам")
                      .values("person_key").distinct().count())
         extra = {"pr_months": months, "pr_new": unmatched,
                  "pr_owners": Owners.objects.order_by("name").values("id", "name")}
