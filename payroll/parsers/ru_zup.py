@@ -72,6 +72,13 @@ def parse(ved: Path, vzn: Path | None) -> tuple[date, list[Row], list[str]]:
         raise PayrollFileError(f"{ved.name}: не найден отчётный период")
     contrib, w2 = (z.parse_vznosy(vzn) if vzn else ([], ["нет отчёта «Взносы» — взносы работодателя = 0"]))
     warn += w2
+    return period, *assemble(rows, contrib, warn)
+
+
+def assemble(rows: list[dict], contrib: list[dict], warn: list[str] | None = None) -> tuple[list[Row], list[str]]:
+    """Строки ведомости + взносы по сотрудникам → строки к записи (общая часть для файлов и parquet)."""
+    z = _zup()
+    warn = list(warn or [])
 
     full_by_key: dict[str, set] = {}
     for x in contrib:
@@ -98,7 +105,7 @@ def parse(ved: Path, vzn: Path | None) -> tuple[date, list[Row], list[str]]:
         e = emp.get(full) if full and full not in used else None
         if e:
             used.add(full)
-        items = {k: float(r[k]) for k in z.MONEY if r.get(k)}
+        items = {k: float(r[k]) for k in z.MONEY if r.get(k) and r.get(k) == r.get(k)}
         if e:
             items.update(e["items"])
         out.append(Row(name=name, tab_no=r["tab_no"], position=r["position"], items=items, money={
@@ -115,4 +122,4 @@ def parse(ved: Path, vzn: Path | None) -> tuple[date, list[Row], list[str]]:
             "accrued": Decimal(0), "employer": _d(e["main"] + e["ns"]), "employer_ns": _d(e["ns"])}))
         if who:
             warn.append(f"«{nm}» есть во взносах, но нет в ведомости — взносы учтены отдельной строкой")
-    return period, out, warn
+    return out, warn
