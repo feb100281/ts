@@ -15,6 +15,7 @@ from . import charts, data, export
 from .config import COLORS, MONTHS_RU
 from .layout import P
 
+UNLINK = "— отвязать —"
 MONTHS_FULL = ["январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь",
                "ноябрь", "декабрь"]
 
@@ -289,10 +290,10 @@ def register(app):
     # ---------------------------------------------------------------- сопоставление
     @app.callback(
         Output(f"{P}-match", "rowData"), Output(f"{P}-options", "data"),
-        Input(f"{P}-version", "data"), Input(f"{P}-company", "value"),
+        Input(f"{P}-version", "data"), Input(f"{P}-company", "value"), Input(f"{P}-match-mode", "value"),
     )
-    def match_rows(_v, company):
-        un = data.unmatched(data.load(), company)
+    def match_rows(_v, company, mode):
+        un = data.unmatched(data.load(), company, everyone=(mode == "all"))
         if un.empty:
             return [], {}
         opts = data.labor_counterparties(un["owner_id"].unique())
@@ -300,11 +301,19 @@ def register(app):
         rows = _records(un, ["accrued"])
         for r in rows:
             r["rid"] = f"{r['owner_id']}|{r['person_key']}"
-            choices = opts.get(r["owner_id"], [])
-            r["size_options"] = [""] + [lbl for _cp, _ct, lbl in choices]
-            r["choice"] = ""
+            choices = list(opts.get(r["owner_id"], []))
+            cur = None
+            if r.get("cp_id"):
+                cur = next((lbl for cp, _ct, lbl in choices if cp == int(r["cp_id"])), None)
+                if cur is None:                          # привязан к контрагенту без трудового договора
+                    cur = f"{r.get('cp') or ''} · без трудового договора"
+                    choices.append((int(r["cp_id"]), None, cur))
+            r["size_options"] = [""] + [lbl for _cp, _ct, lbl in choices] + ([UNLINK] if cur else [])
+            r["choice"] = cur or ""
+            r["status"] = "✓" if cur else "не сопоставлен"
             for cp, ct, lbl in choices:
                 lookup[f"{r['owner_id']}|{lbl}"] = [cp, ct]
+            lookup[f"{r['owner_id']}|{UNLINK}"] = [None, None]
         return rows, lookup
 
     # в django-plotly-dash глобальный dash.ctx недоступен — каждая кнопка отдельным колбэком
@@ -337,8 +346,7 @@ def register(app):
             pick = (lookup or {}).get(f"{owner_id}|{choice or ''}")
             if not pick:
                 continue
-            done += PayrollLine.objects.filter(owner_id=int(owner_id), person_key=key,
-                                               counterparty__isnull=True).update(
+            done += PayrollLine.objects.filter(owner_id=int(owner_id), person_key=key).update(
                 counterparty_id=pick[0], contract_id=pick[1]) and 1
         if not done:
             return dmc.Alert("Не выбрано ни одного контрагента: кликните в жёлтую ячейку «Контрагент», выберите из "

@@ -165,10 +165,14 @@ def match_tab():
             dmc.Stack(gap=0, children=[
                 dmc.Text("Сопоставление с контрагентами", fw=700, size="sm"),
                 dmc.Text("Сотрудник — контрагент с трудовым договором с компанией. Кликните в колонку "
-                         "«Контрагент», выберите из списка и нажмите «Сохранить». Привязка применится ко всем месяцам "
-                         "сотрудника. Нет в списке — заведите контрагента и трудовой договор, затем «Обновить».",
+                         "«Контрагент», выберите из списка и нажмите «Сохранить» — привязка применится ко всем месяцам "
+                         "сотрудника. «Все сотрудники» — посмотреть и исправить уже сделанные привязки "
+                         "(«— отвязать —» снимает привязку). Нет в списке — заведите контрагента и трудовой договор, "
+                         "затем «Обновить».",
                          size="xs", c=COLORS["muted"], maw=900)]),
             dmc.Group(gap=8, children=[
+                dmc.SegmentedControl(id=f"{P}-match-mode", value="todo", size="sm", data=[
+                    {"label": "Не сопоставлены", "value": "todo"}, {"label": "Все сотрудники", "value": "all"}]),
                 dmc.Button("Найти автоматически", id=f"{P}-rematch", variant="default", size="sm",
                            leftSection=DashIconify(icon="solar:magic-stick-3-linear", width=16)),
                 dmc.Button("Сохранить", id=f"{P}-save", color="teal", size="sm",
@@ -184,6 +188,11 @@ def match_tab():
             {"field": "position_ru", "headerName": "Должность", "minWidth": 160},
             {"field": "months", "headerName": "Месяцев", **NUM_COL, "minWidth": 80},
             {"field": "last", "headerName": "Последний месяц", "valueFormatter": LABEL("last"), "minWidth": 100},
+            {"field": "status", "headerName": "Статус", "minWidth": 120,
+             "cellStyle": {"styleConditions": [{"condition": "params.value !== '✓'",
+                                                "style": {"color": COLORS["amber"], "fontWeight": 700}},
+                                               {"condition": "params.value === '✓'",
+                                                "style": {"color": COLORS["accent"], "fontWeight": 700}}]}},
             {"field": "choice", "headerName": "Контрагент ✎", "editable": True, "minWidth": 320,
              "cellEditor": "agSelectCellEditor",
              "cellEditorParams": {"function": "sizeOptions(params)"},     # values из params.data.size_options

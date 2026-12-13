@@ -176,17 +176,20 @@ def grouped(x: pd.DataFrame, level: str) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------- сопоставление
-def unmatched(df: pd.DataFrame, company=None) -> pd.DataFrame:
-    x = df.loc[~df["matched"]]
+def unmatched(df: pd.DataFrame, company=None, everyone: bool = False) -> pd.DataFrame:
+    """Сотрудники (компания × ключ): несопоставленные или все, с текущим контрагентом."""
+    x = df if everyone else df.loc[~df["matched"]]
+    x = x.loc[x["name_orig"] != NO_PERSON]
     if company:
         x = x.loc[x["owner_id"] == int(company)]
     if x.empty:
         return pd.DataFrame(columns=["owner_id", "person_key", "company", "name_ru", "name_orig", "position_ru",
-                                     "months", "last", "accrued"])
+                                     "months", "last", "accrued", "cp_id", "cp"])
     g = (x.sort_values("period").groupby(["owner_id", "person_key"])
          .agg(company=("company", "last"), name_ru=("name_ru", "last"), name_orig=("name_orig", "last"),
               position_ru=("position_ru", "last"), months=("period", "nunique"), last=("period", "max"),
-              accrued=("accrued", "sum")).reset_index())
+              accrued=("accrued", "sum"), cp_id=("counterparty_id", "last"), cp=("cp", "last"))
+         .reset_index())
     return g.sort_values(["company", "name_ru"])
 
 
