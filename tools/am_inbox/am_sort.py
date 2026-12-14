@@ -346,6 +346,9 @@ def by_parser(path: Path) -> Info | None:
                 d1=st.start, d2=st.finish)
 
 
+CUR_ALIASES = {"RUR": "RUB"}                              # старый код рубля в банк-клиенте
+
+
 def identify(path: Path, kind: str) -> Info | None:
     info = _identify(path, kind)
     if info is not None and info.kind == "statement" and not info.currency:
@@ -353,6 +356,8 @@ def identify(path: Path, kind: str) -> Info | None:
         info.currency = alt.currency if alt else None
     if info is None and kind != "sales" and path.suffix.lower() in (".xlsx", ".xlsm", ".xls", ".xml"):
         info = by_parser(path)
+    if info is not None and info.currency:
+        info.currency = CUR_ALIASES.get(info.currency, info.currency)
     return info
 
 
