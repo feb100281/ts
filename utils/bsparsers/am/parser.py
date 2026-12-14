@@ -217,6 +217,10 @@ def parse_ameria(path: Path) -> Statement:
         owner_tax_id=re.sub(r"\D", "", clean(head.get("ՀՎՀՀ", [""])[0]))[-8:],      # 1200532316 → 00532316
     )
     if header_idx is None:
+        # пустая выписка: банк не выводит таблицу операций, если движений не было
+        tot = [money(v[0]) for k, v in head.items() if k.startswith("Ընդհանուր շարժ") and v]
+        if st.bb == st.eb and tot and all(t == ZERO for t in tot):
+            return st
         raise StatementError("не найдена строка заголовков операций")
     col = {name: i for i, name in enumerate(header_idx)}
     need = ["Ամսաթիվ", "Փաստ.N", "ԳՏ", "Հաշիվ", "Նպատակ", "Մուտք", "Ելք", "Վճարող/Շահառու"]
