@@ -21,7 +21,7 @@ from django.db.models import F, Q
 from corporate.models import Bank, BankAccount, Owners
 from treasury.models import BankStatements, CfData, CounterpartyAccount, CpName, HintRule, TextTranslation
 
-from .parser import Statement, StatementError, parse_statement
+from .parser import CASH_ACCOUNT, Statement, StatementError, parse_statements
 from .translate import cp_name_ru, fill, key_of, template
 
 DOC_TYPE = "Банковская операция"
@@ -38,6 +38,7 @@ def sniff(path) -> bool:
 
     path = Path(path)
     marks = ["Տեղեկանք".encode(), "Ժամանակահատված".encode(), b"AccountStatementReport",
+             "դրամարկղ".encode(),                       # касса: карточка счёта 2511 из 1С
              "î»Õ»Ï³Ýù".encode(),                       # Տեղեկանք в ArmSCII-8, сохранённый как текст
              b"\xee\xbb\xd5\xbb\xcf\xb3\xdd\xf9"]          # то же в однобайтовой кодировке
     for ru in ("Начала периода", "Номер документа", "Банк-Клиент"):      # русские версии банков
@@ -113,11 +114,33 @@ def ensure_bs_acc(ba: BankAccount, log=print):
     while COA.objects.filter(code=f"{code:06d}").exists():
         code += 1
     bank = ba.bank.name if ba.bank else ""
-    acc = COA.objects.create(code=f"{code:06d}", parent=parent, name=f"{bank} {ba.currency} {ba.account}".strip())
+    name = f"{bank} {ba.currency} {ba.account}".strip()
+    if ba.bank is None and ba.account.startswith("КАССА"):
+        name = f"Касса {ba.currency} (сч. {ba.account.split('-')[-1]})"
+    acc = COA.objects.create(code=f"{code:06d}", parent=parent, name=name)
     BankAccount.objects.filter(pk=ba.pk).update(bs_acc=acc)
     ba.bs_acc = acc
     log(f"  + балансовый счёт {acc}")
     return acc
+
+
+def cash_account(st: Statement, bs, log):
+    """Счёт кассы: заведённый — по номеру; нет — на армянскую компанию (единственную или выбранную в выписке)."""
+    ba = BankAccount.objects.select_related("corporate").filter(account=st.account).first()
+    if ba:
+        return ba.corporate, ba
+    owner = bs.owner if bs is not None and bs.owner_id else None
+    if owner is None:
+        am = list(Owners.objects.filter(country="AM"))
+        if len(am) != 1:
+            raise StatementError(f"не понятно, чья касса: заведите счёт «{st.account}» (AMD) на нужную компанию "
+                                 f"в «Банковских счетах» и загрузите файл ещё раз")
+        owner = am[0]
+    ba = BankAccount.objects.create(corporate=owner, bank=None, account=st.account, currency=st.currency or "AMD",
+                                    is_active=True)
+    log(f"  + новый счёт кассы: {ba}")
+    ensure_bs_acc(ba, log)
+    return owner, ba
 
 
 _seed = None
@@ -441,15 +464,51 @@ def load_statement(path, log=print, bs: BankStatements | None = None, force: boo
             return {"bs_id": same.pk, "owner_id": same.owner_id, "new": 0, "existing": None,
                     "warnings": [], "account": same.ba.account if same.ba else "", "skipped": True,
                     "period": (same.start, same.finish)}
-    st = parse_statement(path)
+    sts = parse_statements(path)
+    if sts[0].fmt != "cash":
+        return _load_one(sts[0], path, digest, bs, log)
+    return _load_cash(sts, path, digest, bs, log)
+
+
+def _load_cash(sts: list[Statement], path: Path, digest: str, bs, log) -> dict:
+    """Касса: каждый месяц — своя выписка по счёту кассы; загруженные месяцы дополняются новыми строками."""
+    with transaction.atomic():
+        owner, ba = cash_account(sts[0], bs, log)
+        upload = bs if bs is not None and bs.start is None else None       # новая загрузка через «Добавить»
+        res = {"new": 0, "existing": 0, "warnings": []}
+        last = None
+        for st in sts:
+            target = BankStatements.objects.filter(ba=ba, start=st.start, finish=st.finish).first()
+            if target is None and bs is not None and bs.start == st.start and bs.finish == st.finish:
+                target = bs                                   # «Обработать выбранные» по месячной выписке
+            if target is None and upload is not None:
+                target, upload = upload, None
+            r = _load_one(st, path, digest, target, log, owner=owner, ba=ba)
+            res["new"] += r["new"]
+            res["existing"] += r["existing"] or 0
+            res["warnings"] += r["warnings"]
+            last = r
+        if upload is not None and not CfData.objects.filter(bs=upload).exists():
+            upload.delete()                                   # все месяцы уже были — пустая запись не нужна
+            log("  все месяцы этого файла уже были загружены — добавлены только новые строки")
+    log(f"Касса: месяцев {len(sts)}, новых операций {res['new']}, остаток на {sts[-1].finish:%d.%m.%Y} "
+        f"{sts[-1].eb:,} AMD")
+    return dict(res, bs_id=last["bs_id"], owner_id=owner.id, account=ba.account,
+                period=(sts[0].start, sts[-1].finish))
+
+
+def _load_one(st: Statement, path: Path, digest: str, bs, log, owner=None, ba=None) -> dict:
+    cash = st.fmt == "cash"
     log(f"{st.bank} {st.currency} {st.account}: {st.start:%d.%m.%Y}–{st.finish:%d.%m.%Y}, строк {len(st.rows)}")
     if st.balance_gap:
         raise StatementError(f"сальдо не сходится: вход {st.bb:,} + приход {st.total_dt:,} − расход "
                              f"{st.total_cr:,} ≠ исход {st.eb:,} (разница {st.balance_gap:,}) — выписка не загружена")
 
     with transaction.atomic():
-        owner = get_owner(st, log)
-        ba = get_account(st, owner, log)
+        if owner is None:
+            owner = get_owner(st, log)
+        if ba is None:
+            ba = get_account(st, owner, log)
         warns = check_chain(ba, st, log)
 
         covered = list(BankStatements.objects.filter(ba=ba, start__lte=st.finish, finish__gte=st.start)
@@ -491,8 +550,12 @@ def load_statement(path, log=print, bs: BankStatements | None = None, force: boo
         ours = set(BankAccount.objects.values_list("account", flat=True))
         cp_map = dict(CounterpartyAccount.objects.filter(
             account__in={r.cp_account for r in new_rows}).values_list("account", "cp_id"))
-        tr = translations([r.purpose for r in new_rows])
-        names = cp_names([r.cp_name for r in new_rows])
+        if cash:                                           # касса: текст уже по-русски
+            tr = {r.purpose: r.purpose for r in new_rows}
+            names = {r.cp_name: r.cp_name for r in new_rows}
+        else:
+            tr = translations([r.purpose for r in new_rows])
+            names = cp_names([r.cp_name for r in new_rows])
         used = set(CfData.objects.filter(bs=bs).values_list("doc_numner", "date", "dt", "cr"))
 
         objs = []

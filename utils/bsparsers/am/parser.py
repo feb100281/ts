@@ -447,6 +447,104 @@ def _hint_column(rows: list[list[str]], known: set[int]) -> int | None:
 
 
 # ============================================================
+# Формат 3: касса — карточка счёта 2511 из 1С (Армения)
+# ============================================================
+
+CASH_ACCOUNT = "КАССА-2511"
+CASH_MARK = re.compile(r"դրամարկղ|счет\s*2511|счёт\s*2511", re.I)
+_CASH_OPEN = re.compile(r"Остаток на начало дня\s*-\s*(\d{2}/\d{2}/\d{2,4})")
+_CASH_CLOSE = re.compile(r"Остаток на конец дня\s*-\s*(\d{2}/\d{2}/\d{2,4})")
+CASH_SALES, CASH_BANK = "2211", "25213"                 # выручка/возвраты; сдача в банк
+
+
+def is_cash(rows: list[list[str]]) -> bool:
+    return any(CASH_MARK.search(c or "") for r in rows[:3] for c in r[:2])
+
+
+def _cash_purpose(corr: str, incoming: bool, kkm: str, doc: str, comment: str) -> str:
+    if corr == CASH_SALES:
+        base = "Розничная продажа наличными" if incoming else "Возврат покупателю наличными"
+        return f"{base} · ККМ {kkm}" if kkm else base
+    if corr == CASH_BANK:
+        tail = " · ".join(x for x in (doc, comment) if x)
+        return "Инкассация: сдача наличных из кассы в банк" + (f" · {tail}" if tail else "")
+    return " · ".join(x for x in (f"Касса, корр. счёт {corr}", comment) if x)
+
+
+def parse_cash(path: Path, rows: list[list[str]] | None = None) -> list[Statement]:
+    """Карточка счёта кассы (2511) за любой период → выписки по месяцам, с остатками на начало и конец.
+
+    Колонки: Дата | Корресп. счет | Наименование | Дебет | Кредит | партнёр Дт | … | партнёр Кт | … | № док. | Комментарий.
+    Дебет — приход в кассу, Кредит — расход.
+    """
+    rows = rows if rows is not None else _xlsx_rows(Path(path))
+    opening = None
+    close_on, close_bal = None, None
+    ops: list[Row] = []
+    for r in rows:
+        r = list(r) + [""] * (11 - len(r))
+        first = r[0]
+        m = _CASH_OPEN.match(first)
+        if m:
+            if opening is None:
+                opening = money(r[3])
+            continue
+        m = _CASH_CLOSE.match(first)
+        if m:
+            close_on, close_bal = to_date(m.group(1)), money(r[3])
+            continue
+        d = to_date(first) if re.fullmatch(r"\d{2}/\d{2}/\d{2,4}", first) else None
+        if d is None:
+            continue
+        corr = re.sub(r"\.0$", "", r[1])
+        dt, cr = money(r[3]), money(r[4])
+        if not dt and not cr:
+            continue
+        incoming = dt > 0
+        partner = r[8] if incoming else r[6]
+        doc, comment = r[9], r[10]
+        kkm = comment if corr == CASH_SALES else ""
+        ops.append(Row(
+            date=d, doc_number=doc, op_type=corr, dt=dt, cr=cr,
+            cp_account=f"КАССА:{corr}", cp_name=partner or clean(r[2]),
+            purpose=_cash_purpose(corr, incoming, kkm, doc, "" if corr == CASH_SALES else comment),
+        ))
+    if not ops:
+        raise StatementError("в файле кассы нет операций")
+    if opening is None:
+        raise StatementError("в файле кассы нет строки «Остаток на начало дня»")
+
+    months = sorted({(o.date.year, o.date.month) for o in ops})
+    out, bal = [], opening
+    for y, mth in months:
+        part = [o for o in ops if (o.date.year, o.date.month) == (y, mth)]
+        start = date(y, mth, 1)
+        finish = date(y + (mth == 12), mth % 12 + 1, 1)
+        from datetime import timedelta
+        finish = finish - timedelta(days=1)
+        st = Statement(fmt="cash", bank="КАССА", account=CASH_ACCOUNT, currency="AMD", start=start,
+                       finish=finish, bb=bal, eb=ZERO, rows=part)
+        st.eb = bal + st.total_dt - st.total_cr
+        bal = st.eb
+        make_keys(st.account, st.rows)
+        out.append(st)
+    if close_bal is not None and close_bal != bal:
+        raise StatementError(f"касса: остаток по операциям {bal:,} ≠ остаток в файле {close_bal:,} "
+                             f"на {close_on:%d.%m.%Y}" if close_on else "касса: остаток не сходится")
+    return out
+
+
+def parse_statements(path: str | Path) -> list[Statement]:
+    """Все выписки файла: касса — по месяцам, банковская выписка — одна."""
+    path = Path(path)
+    if path.suffix.lower() in (".xlsx", ".xlsm"):
+        rows = _xlsx_rows(path)
+        if is_cash(rows):
+            return parse_cash(path, rows)
+    return [parse_statement(path)]
+
+
+# ============================================================
 # Вход
 # ============================================================
 
@@ -455,6 +553,12 @@ def parse_statement(path: str | Path) -> Statement:
     head = path.read_bytes()[:2000]
     if path.suffix.lower() in (".xlsx", ".xlsm"):
         rows = _xlsx_rows(path)
+        if is_cash(rows):                                  # касса: весь период одной выпиской
+            parts = parse_cash(path, rows)
+            st = Statement(fmt="cash", bank="КАССА", account=CASH_ACCOUNT, currency="AMD",
+                           start=parts[0].start, finish=parts[-1].finish, bb=parts[0].bb, eb=parts[-1].eb,
+                           rows=[r for p in parts for r in p.rows])
+            return st
         if any("Տեղեկանք" in c or "Справка" in c or "Выписка" in c or "Быписка" in c
                for r in rows[:5] for c in r) or any("Номер документа" in r for r in rows[:40]):
             st = parse_bank_client(path, rows)
