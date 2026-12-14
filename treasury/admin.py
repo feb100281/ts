@@ -214,6 +214,28 @@ class InPeriodDateFilter(SimpleListFilter):
     
 
 
+MISSING_Q = Q(cfdata__contract__isnull=True) | Q(cfdata__cfitem__isnull=True) | Q(cfdata__cp_final__isnull=True)
+
+
+class QualityFilter(SimpleListFilter):
+    title = "Разноска"
+    parameter_name = "quality"
+
+    def lookups(self, request, model_admin):
+        return (("bad", "⚠️ Есть неразнесённые строки"), ("new", "⏳ Не обработаны"),
+                ("ok", "✅ Всё разнесено"))
+
+    def queryset(self, request, queryset):
+        v = self.value()
+        if v == "bad":
+            return queryset.filter(missing_cnt__gt=0)
+        if v == "new":
+            return queryset.filter(rows=0).exclude(bb=F("eb"))
+        if v == "ok":
+            return queryset.filter(missing_cnt=0).filter(Q(rows__gt=0) | Q(bb=F("eb")))
+        return queryset
+
+
 @admin.register(BankStatements)
 class BankStatementsAdmin(admin.ModelAdmin):
     change_form_template = "admin/services/migrations/change_form.html"
@@ -233,7 +255,7 @@ class BankStatementsAdmin(admin.ModelAdmin):
     )
     list_display_links = ("period",)
     search_fields = ("owner__name", "ba__account", "ba__bank__name")
-    list_filter = ("owner", "ba",  InPeriodDateFilter)
+    list_filter = (QualityFilter, "owner", "ba", InPeriodDateFilter)
     # date_hierarchy = "uploaded_at"
   
     ordering = ("-uploaded_at",)
@@ -459,6 +481,7 @@ class BankStatementsAdmin(admin.ModelAdmin):
                   dt_sum=Sum("cfdata__dt"),
                   cr_sum=Sum("cfdata__cr"),
                   rows=Count("cfdata", distinct=True),
+                  missing_cnt=Count("cfdata", filter=MISSING_Q, distinct=True),
               )
         )
     
