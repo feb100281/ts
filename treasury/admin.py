@@ -49,9 +49,33 @@ def money(v):
 
 
 
+def _file_turnover(path: str) -> bool | None:
+    """Обороты в файле выписки 1С (ВсегоПоступило/ВсегоСписано): True — есть движение, None — не формат 1С."""
+    import re
+    try:
+        with open(path, "rb") as f:
+            head = f.read(4000).decode("cp1251", errors="ignore")
+    except OSError:
+        return None
+    if "1CClientBankExchange" not in head:
+        return None
+    vals = re.findall(r"^(?:ВсегоПоступило|ВсегоСписано)=([\d.,]+)", head, re.M)
+    return any(float(v.replace(",", ".") or 0) for v in vals)
+
+
 def _no_ops(obj) -> bool:
-    """Выписка без операций: строк нет, начальный остаток равен конечному."""
-    return obj.bb is not None and obj.eb is not None and obj.bb == obj.eb
+    """Выписка без операций: строк нет, начальный остаток равен конечному и в файле 1С нет оборотов
+    (выписка РФ с движением, но ещё не обработанная — не «нет операций»)."""
+    if obj.bb is None or obj.eb is None or obj.bb != obj.eb:
+        return False
+    if obj.file:
+        try:
+            moved = _file_turnover(obj.file.path)
+        except (ValueError, NotImplementedError):
+            moved = None
+        if moved:
+            return False
+    return True
 
 def badge(text, tone="slate"):
     tones = {
@@ -229,10 +253,11 @@ class QualityFilter(SimpleListFilter):
         v = self.value()
         if v == "bad":
             return queryset.filter(missing_cnt__gt=0)
+        empty_am = Q(bb=F("eb")) & ~Q(owner__country="RU")       # пустая армянская выписка: строки грузятся сразу
         if v == "new":
-            return queryset.filter(rows=0).exclude(bb=F("eb"))
+            return queryset.filter(rows=0).exclude(empty_am)
         if v == "ok":
-            return queryset.filter(missing_cnt=0).filter(Q(rows__gt=0) | Q(bb=F("eb")))
+            return queryset.filter(missing_cnt=0).filter(Q(rows__gt=0) | empty_am)
         return queryset
 
 
