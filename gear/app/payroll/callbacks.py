@@ -299,7 +299,7 @@ def register(app):
         if df.empty:
             return []
         g = (df.groupby(["company", "period"])
-             .agg(people=("person_key", "nunique"), accrued=("accrued", "sum"), income_tax=("income_tax", "sum"),
+             .agg(people=("who", "nunique"), accrued=("accrued", "sum"), income_tax=("income_tax", "sum"),
                   unmatched=("matched", lambda s: int((~s).sum())), source_file=("source_file", "last"))
              .reset_index().sort_values(["period", "company"], ascending=[False, True]))
         return _records(g, ["accrued", "income_tax"])

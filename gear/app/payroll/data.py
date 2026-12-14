@@ -49,6 +49,10 @@ def _read() -> pd.DataFrame:
     df["name"] = df["cp"].fillna(df["name_ru"].where(df["name_ru"] != "", df["name_orig"]))
     df["position_ru"] = df["position_ru"].where(df["position_ru"] != "", df["position"])
     df["matched"] = df["counterparty_id"].notna() | (df["name_orig"] == NO_PERSON)   # взносы без сотрудника
+    # один человек — один контрагент: разные написания ФИО в ведомостях сводятся к нему
+    cp = df["counterparty_id"].astype("Int64").astype(str)
+    df["who"] = np.where(df["counterparty_id"].notna(), "cp" + df["owner_id"].astype(str) + "_" + cp,
+                         df["person_key"])
     df["rate"] = _rates(df)
     return df
 
@@ -84,13 +88,13 @@ def companies(df: pd.DataFrame) -> list[dict]:
 
 
 def people(df: pd.DataFrame, company=None) -> list[dict]:
-    """Сотрудники для фильтра: value — person_key, label — ФИО (и компания, если компаний несколько)."""
+    """Сотрудники для фильтра: value — who (контрагент или ключ), label — ФИО (и компания, если компаний несколько)."""
     x = df.loc[df["name_orig"] != NO_PERSON]
     if company:
         x = x.loc[x["owner_id"] == int(company)]
     if x.empty:
         return []
-    g = (x.sort_values("period").groupby("person_key")
+    g = (x.sort_values("period").groupby("who")
          .agg(name=("name", "last"), company=("company", "last"), position=("position_ru", "last"))
          .reset_index().sort_values(["name", "company"]))
     many = g["company"].nunique() > 1
@@ -98,9 +102,9 @@ def people(df: pd.DataFrame, company=None) -> list[dict]:
     for r in g.itertuples():
         label = f"{r.name} · {r.company}" if many else str(r.name)
         if label in seen:                              # тёзки — различаем по должности
-            label = f"{label} · {r.position or r.person_key[:6]}"
+            label = f"{label} · {r.position or r.who[-6:]}"
         seen[label] = 1
-        out.append({"value": r.person_key, "label": label})
+        out.append({"value": r.who, "label": label})
     return out
 
 
@@ -109,7 +113,7 @@ def prepare(df: pd.DataFrame, company, d1, d2, currency: str, persons=None) -> p
     if company:
         m &= (df["owner_id"] == int(company)).to_numpy()
     if persons:
-        m &= df["person_key"].isin(persons).to_numpy()
+        m &= df["who"].isin(persons).to_numpy()
     if d1:
         m &= (df["period"] >= pd.Timestamp(d1).replace(day=1)).to_numpy()
     if d2:
@@ -150,7 +154,7 @@ def _target_rate(periods: pd.Series, cur: str) -> np.ndarray:
 def by_month(x: pd.DataFrame) -> pd.DataFrame:
     if x.empty:
         return pd.DataFrame()
-    g = x.groupby("period").agg(**{c: (c, "sum") for c in MONEY}, people=("person_key", "nunique")).reset_index()
+    g = x.groupby("period").agg(**{c: (c, "sum") for c in MONEY}, people=("who", "nunique")).reset_index()
     g["avg"] = g["accrued"] / g["people"].where(g["people"] > 0)
     return g
 
@@ -160,9 +164,9 @@ def kpis(x: pd.DataFrame) -> dict:
         return {}
     m = by_month(x)
     last = x["period"].max()
-    cur_people = set(x.loc[x["period"] == last, "person_key"])
+    cur_people = set(x.loc[x["period"] == last, "who"])
     prev = x.loc[x["period"] < last, "period"].max()
-    prev_people = set(x.loc[x["period"] == prev, "person_key"]) if pd.notna(prev) else set()
+    prev_people = set(x.loc[x["period"] == prev, "who"]) if pd.notna(prev) else set()
     return {
         "fot": x["fot"].sum(), "accrued": x["accrued"].sum(), "net": x["net"].sum(), "taxes": x["taxes"].sum(),
         "income_tax": x["income_tax"].sum(), "other_tax": x["taxes"].sum() - x["income_tax"].sum(),
@@ -182,10 +186,10 @@ def grouped(x: pd.DataFrame, level: str) -> pd.DataFrame:
         g["months"] = 1
         g["avg"] = g["accrued"]
         return g.sort_values(["period", "department", "name"])
-    keys = {"person": ["person_key"], "month": ["period"], "dept": ["department"],
+    keys = {"person": ["who"], "month": ["period"], "dept": ["department"],
             "position": ["position_ru"]}[level]
     agg = {c: (c, "sum") for c in MONEY}
-    agg.update(months=("period", "nunique"), people=("person_key", "nunique"), first=("period", "min"),
+    agg.update(months=("period", "nunique"), people=("who", "nunique"), first=("period", "min"),
                last=("period", "max"))
     if level == "person":
         agg.update(name=("name", "last"), department=("department", "last"), position_ru=("position_ru", "last"),
