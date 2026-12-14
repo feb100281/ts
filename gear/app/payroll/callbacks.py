@@ -132,10 +132,19 @@ def register(app):
         start = max(start, lo)
         return [start.strftime("%Y-%m-%d"), hi.strftime("%Y-%m-%d")], cur
 
-    def _slice(company, dates, cur):
+    @app.callback(
+        Output(f"{P}-people", "data"), Output(f"{P}-people", "value"),
+        Input(f"{P}-company", "value"), Input(f"{P}-version", "data"), State(f"{P}-people", "value"),
+    )
+    def people_opts(company, _v, picked):
+        opts = data.people(data.load(), company)
+        keys = {o["value"] for o in opts}
+        return opts, [k for k in (picked or []) if k in keys]
+
+    def _slice(company, dates, cur, persons=None):
         df = data.load()
         d1, d2 = (list(dates) + [None, None])[:2] if dates else (None, None)
-        return df, d1, d2, data.prepare(df, company, d1, d2, cur or "AMD")
+        return df, d1, d2, data.prepare(df, company, d1, d2, cur or "AMD", persons)
 
     # ---------------------------------------------------------------- обзор
     kpi_out = []
@@ -148,10 +157,10 @@ def register(app):
         Output(f"{P}-months", "figure"), Output(f"{P}-avg", "figure"), Output(f"{P}-dept", "figure"),
         Output(f"{P}-struct", "figure"),
         Input(f"{P}-company", "value"), Input(f"{P}-dates", "value"), Input(f"{P}-currency", "value"),
-        Input(f"{P}-version", "data"),
+        Input(f"{P}-people", "value"), Input(f"{P}-version", "data"),
     )
-    def summary(company, dates, cur, _v, **kw):
-        df, d1, d2, x = _slice(company, dates, cur)
+    def summary(company, dates, cur, persons, _v, **kw):
+        df, d1, d2, x = _slice(company, dates, cur, persons)
         k = data.kpis(x)
         cur = cur or "AMD"
         if not k:
@@ -188,6 +197,8 @@ def register(app):
             sub = f"{_period_text(d1, d2)} · нет ведомостей за этот период"
         else:
             sub = f"{_period_text(d1, d2)} · суммы в {cur} · по начислению (расчётные ведомости)"
+            if persons:
+                sub += f" · выбрано сотрудников: {len(persons)}"
         m = data.by_month(x)
         return (*kp, sub, alert, tab, charts.months(m, cur), charts.avg_salary(m, cur), charts.departments(x, cur),
                 charts.structure(x, cur))
@@ -195,10 +206,11 @@ def register(app):
     @app.callback(
         Output(f"{P}-grid", "rowData"), Output(f"{P}-grid", "columnDefs"), Output(f"{P}-grid", "dashGridOptions"),
         Input(f"{P}-company", "value"), Input(f"{P}-dates", "value"), Input(f"{P}-currency", "value"),
-        Input(f"{P}-group", "value"), Input(f"{P}-version", "data"), State(f"{P}-grid", "dashGridOptions"),
+        Input(f"{P}-group", "value"), Input(f"{P}-people", "value"), Input(f"{P}-version", "data"),
+        State(f"{P}-grid", "dashGridOptions"),
     )
-    def grid(company, dates, cur, level, _v, opts):
-        _df, _d1, _d2, x = _slice(company, dates, cur)
+    def grid(company, dates, cur, level, persons, _v, opts):
+        _df, _d1, _d2, x = _slice(company, dates, cur, persons)
         g = data.grouped(x, level)
         money = ["fot", "accrued", "net", "taxes", "income_tax", "pension", "stamp", "insurance", "employer",
                  "vacation", "sick", "final", "avg", "paid", "to_pay", "base", "hourly", "other"]
@@ -224,12 +236,17 @@ def register(app):
     @app.callback(
         Output(f"{P}-download", "data"), Input(f"{P}-export", "n_clicks"),
         State(f"{P}-company", "value"), State(f"{P}-company", "data"), State(f"{P}-dates", "value"),
-        State(f"{P}-currency", "value"), prevent_initial_call=True,
+        State(f"{P}-currency", "value"), State(f"{P}-people", "value"), State(f"{P}-people", "data"),
+        prevent_initial_call=True,
     )
-    def download(_n, company, companies, dates, cur):
-        _df, d1, d2, x = _slice(company, dates, cur)
+    def download(_n, company, companies, dates, cur, persons, people_opts):
+        _df, d1, d2, x = _slice(company, dates, cur, persons)
         name = next((c["label"] for c in companies or [] if c["value"] == company), "Все компании")
         sub = f"{name} · {_period_text(d1, d2)}"
+        if persons:
+            labels = {o["value"]: o["label"] for o in people_opts or []}
+            names = [labels.get(k, k) for k in persons]
+            sub += " · " + (", ".join(names) if len(names) <= 3 else f"сотрудников: {len(names)}")
         content = export.build(data.by_month(x), data.grouped(x, "person"), data.grouped(x, "rows"), sub,
                                cur or "AMD")
         return dcc.send_bytes(content, f"Зарплата {name} {_period_text(d1, d2)} {cur}.xlsx".replace("/", "-"))

@@ -83,10 +83,33 @@ def companies(df: pd.DataFrame) -> list[dict]:
     return [{"value": str(r.owner_id), "label": r.company, "cur": r.cur} for r in g.itertuples()]
 
 
-def prepare(df: pd.DataFrame, company, d1, d2, currency: str) -> pd.DataFrame:
+def people(df: pd.DataFrame, company=None) -> list[dict]:
+    """Сотрудники для фильтра: value — person_key, label — ФИО (и компания, если компаний несколько)."""
+    x = df.loc[df["name_orig"] != NO_PERSON]
+    if company:
+        x = x.loc[x["owner_id"] == int(company)]
+    if x.empty:
+        return []
+    g = (x.sort_values("period").groupby("person_key")
+         .agg(name=("name", "last"), company=("company", "last"), position=("position_ru", "last"))
+         .reset_index().sort_values(["name", "company"]))
+    many = g["company"].nunique() > 1
+    out, seen = [], {}
+    for r in g.itertuples():
+        label = f"{r.name} · {r.company}" if many else str(r.name)
+        if label in seen:                              # тёзки — различаем по должности
+            label = f"{label} · {r.position or r.person_key[:6]}"
+        seen[label] = 1
+        out.append({"value": r.person_key, "label": label})
+    return out
+
+
+def prepare(df: pd.DataFrame, company, d1, d2, currency: str, persons=None) -> pd.DataFrame:
     m = np.ones(len(df), dtype=bool)
     if company:
         m &= (df["owner_id"] == int(company)).to_numpy()
+    if persons:
+        m &= df["person_key"].isin(persons).to_numpy()
     if d1:
         m &= (df["period"] >= pd.Timestamp(d1).replace(day=1)).to_numpy()
     if d2:

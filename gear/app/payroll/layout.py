@@ -83,6 +83,11 @@ def header():
             field("Валюта", dmc.SegmentedControl(id=f"{P}-currency", value="AMD", size="sm",
                                                  data=[{"label": "AMD", "value": "AMD"},
                                                        {"label": "RUB", "value": "RUB"}])),
+            html.Div(style={"gridColumn": "1 / 3"}, children=field("Сотрудники", dmc.MultiSelect(
+                id=f"{P}-people", data=[], value=[], placeholder="Все сотрудники — начните вводить фамилию",
+                searchable=True, clearable=True, hidePickedOptions=True, maxDropdownHeight=320,
+                nothingFoundMessage="Не найдено", size="sm",
+                leftSection=DashIconify(icon="solar:user-linear", width=15)))),
         ]),
     ])
 
