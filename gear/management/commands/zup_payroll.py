@@ -76,9 +76,9 @@ def _rows(path: Path):
 
 
 # ---------------------------------------------------------------- ведомость
-def parse_vedomost(path: Path) -> tuple[list[dict], dict, list[str]]:
-    """Строки сотрудников, итог по ведомости из файла, предупреждения."""
-    rows = list(_rows(path))
+def parse_vedomost(path: Path, rows: list | None = None) -> tuple[list[dict], dict, list[str]]:
+    """Строки сотрудников, итог по ведомости из файла (или из части файла — rows), предупреждения."""
+    rows = list(rows) if rows is not None else list(_rows(path))
     warn: list[str] = []
     cols: dict[int, int] = {}
     for r in rows:                                   # строка с номерами граф 1…18

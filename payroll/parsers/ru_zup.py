@@ -51,6 +51,49 @@ def period_of(path: Path, k: str) -> date | None:
     return None
 
 
+def vzn_single_month(path: Path) -> date | None:
+    """«Взносы» за один месяц → этот месяц (все строки относятся к нему); за период «… - …» → None."""
+    z = _zup()
+    for r in list(z._rows(Path(path)))[:12]:
+        for v in r:
+            if isinstance(v, str) and z._month_from_text(v):
+                parts = [p for p in re.split(r"\s+[-–—]\s+", v.strip()) if z._month_from_text(p)]
+                if len(parts) >= 2 and z._month_from_text(parts[0]) != z._month_from_text(parts[-1]):
+                    return None
+                return z._month_from_text(v)
+            if hasattr(v, "year"):
+                return z._month_from_text(v)
+    return None
+
+
+_DATE = re.compile(r"\d{2}\.\d{2}\.\d{4}")
+
+
+def ved_blocks(path: Path) -> list[tuple[date, list]]:
+    """Ведомость Т-51 за несколько месяцев одним файлом: [(месяц, строки блока)]. Один месяц — один блок."""
+    rows = list(_zup()._rows(Path(path)))
+    starts = [i for i, r in enumerate(rows) if any(isinstance(v, str) and "РАСЧЕТНАЯ ВЕДОМОСТЬ" in v.upper() for v in r)]
+    if len(starts) <= 1:
+        per = period_of(Path(path), "ved")
+        return [(per, rows)] if per else []
+    out = []
+    for n, s in enumerate(starts):
+        e = starts[n + 1] if n + 1 < len(starts) else len(rows)
+        found = []
+        for r in rows[s:s + 4]:
+            for v in r:
+                if isinstance(v, str) and _DATE.fullmatch(v.strip()):
+                    d, m, y = map(int, v.strip().split("."))
+                    found.append(date(y, m, d))
+                elif hasattr(v, "year") and hasattr(v, "month"):
+                    found.append(date(v.year, v.month, v.day))
+        if len(found) < 2:
+            raise PayrollFileError(f"{Path(path).name}: у ведомости в строке {s + 1} не найден отчётный период")
+        start = found[-2]
+        out.append((date(start.year, start.month, 1), rows[s:e]))
+    return out
+
+
 @dataclass
 class Row:
     name: str

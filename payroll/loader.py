@@ -162,9 +162,11 @@ def spread(line: PayrollLine) -> int:
 
 
 def load_files(paths, owner, log=print) -> list[dict]:
-    """Армения: шахматка (по файлу на месяц). РФ: «Ведомость» + «Взносы» ЗУП — пары по месяцу."""
+    """Армения: шахматка (по файлу на месяц). РФ: «Ведомость» + «Взносы» ЗУП — по месяцу или сразу за период
+    (ведомость — блоки по месяцам, взносы — по «Месяцу получения дохода»)."""
     from .parsers import ru_zup
-    out, ru = [], {}
+    z = ru_zup._zup()
+    out, ved, contrib, vzn_files = [], {}, [], []
     for path in map(Path, paths):
         if am_wchess.is_wchess(path):
             out.append(_load_am(path, owner, log))
@@ -173,20 +175,43 @@ def load_files(paths, owner, log=print) -> list[dict]:
         if k is None:
             raise am_wchess.PayrollFileError(f"{path.name}: формат не распознан (ожидается шахматка 1С Армения "
                                              "или «Расчётная ведомость» / «Проверка расчёта взносов» ЗУП)")
-        per = ru_zup.period_of(path, k)
-        if per is None:
-            raise am_wchess.PayrollFileError(f"{path.name}: не найден отчётный период")
-        ru.setdefault(per, {})[k] = path
-    for per, d in sorted(ru.items()):
-        if "ved" not in d:
-            raise am_wchess.PayrollFileError(f"{per:%m.%Y}: есть «Взносы», но нет «Расчётной ведомости» — "
-                                             "загрузите оба файла месяца вместе")
-        p, rows, warn = ru_zup.parse(d["ved"], d.get("vzn"))
+        if k == "ved":
+            blocks = ru_zup.ved_blocks(path)
+            if not blocks:
+                raise am_wchess.PayrollFileError(f"{path.name}: не найден отчётный период")
+            for per, rows in blocks:
+                ved[per] = (path, rows)
+        else:
+            c, w = z.parse_vznosy(path)
+            single = ru_zup.vzn_single_month(path)          # отчёт за месяц — все строки к нему, как раньше
+            for x in c:
+                x["income_month"] = single or x["income_month"]
+            contrib += c
+            vzn_files.append(path)
+            for line in w:
+                log(f"  ⚠ {line}")
+    by_month: dict = {}
+    for x in contrib:
+        if x["amount"] and x["income_month"]:
+            by_month.setdefault(x["income_month"], []).append(x)
+    for per in sorted(set(by_month) - set(ved)):
+        log(f"{per:%m.%Y}: есть взносы, но нет расчётной ведомости — месяц не загружен")
+    if not ved and by_month:
+        raise am_wchess.PayrollFileError("есть «Взносы», но нет «Расчётной ведомости» — загрузите оба файла вместе")
+    for per in sorted(ved):
+        path, block = ved[per]
+        rows, _total, warn = z.parse_vedomost(path, rows=block)
+        c = by_month.get(per, [])
+        if not rows and not c:
+            log(f"{per:%m.%Y}: в ведомости нет сотрудников — месяц пропущен")
+            continue
+        if not vzn_files:
+            warn.append("нет отчёта «Взносы» — взносы работодателя = 0")
+        lines, warn = ru_zup.assemble(rows, c, warn)
         specs = [dict(name=r.name, name_ru=r.name, position=r.position, position_ru=r.position, tab_no=r.tab_no,
                       key=person_key(owner, "", r.name), department="", contract_type="", money=r.money,
-                      items=r.items) for r in rows]
-        files = [d["ved"]] + ([d["vzn"]] if "vzn" in d else [])
-        out.append(_write(owner, p, specs, files, warn, log))
+                      items=r.items) for r in lines]
+        out.append(_write(owner, per, specs, [path] + vzn_files, warn, log))
     return out
 
 
