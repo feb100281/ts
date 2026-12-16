@@ -19,7 +19,7 @@ def _signature():
     from django.db.models import Count, Max, Sum
     from payroll.models import PayrollLine
     a = PayrollLine.objects.aggregate(n=Count("id"), m=Max("id"), t=Max("loaded_at"), c=Sum("counterparty_id"),
-                                      k=Count("counterparty_id"))
+                                      k=Count("counterparty_id"), p=Sum("contract__position_id"))
     return tuple(a.values())
 
 
@@ -39,15 +39,19 @@ def _read() -> pd.DataFrame:
     from payroll.models import PayrollLine
     cols = ["id", "owner_id", "owner__name", "owner__currency", "period", "person_key", "tab_no", "name_ru",
             "name_orig", "department", "position_ru", "position", "counterparty_id", "counterparty__name",
-            "source_file", *RAW]
+            "contract_id", "contract__position__name", "source_file", *RAW]
     df = pd.DataFrame.from_records(PayrollLine.objects.values(*cols), columns=cols)
-    df = df.rename(columns={"owner__name": "company", "owner__currency": "cur", "counterparty__name": "cp"})
+    df = df.rename(columns={"owner__name": "company", "owner__currency": "cur", "counterparty__name": "cp",
+                            "contract__position__name": "pos_contract"})
     for c in RAW:
         df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0.0).astype(float)
     df["period"] = pd.to_datetime(df["period"])
     df["cur"] = df["cur"].fillna("RUB").str.upper()
     df["name"] = df["cp"].fillna(df["name_ru"].where(df["name_ru"] != "", df["name_orig"]))
-    df["position_ru"] = df["position_ru"].where(df["position_ru"] != "", df["position"])
+    df["pos_ved"] = df["position_ru"].where(df["position_ru"] != "", df["position"]).fillna("").str.strip()
+    df["pos_contract"] = df["pos_contract"].fillna("")
+    # должность: из ведомости, а если там пусто — из трудового договора
+    df["position_ru"] = df["pos_ved"].where(df["pos_ved"] != "", df["pos_contract"])
     df["matched"] = df["counterparty_id"].notna() | (df["name_orig"] == NO_PERSON)   # взносы без сотрудника
     # один человек — один контрагент: разные написания ФИО в ведомостях сводятся к нему
     cp = df["counterparty_id"].astype("Int64").astype(str)
@@ -211,12 +215,18 @@ def unmatched(df: pd.DataFrame, company=None, everyone: bool = False) -> pd.Data
         x = x.loc[x["owner_id"] == int(company)]
     if x.empty:
         return pd.DataFrame(columns=["owner_id", "person_key", "company", "name_ru", "name_orig", "position_ru",
-                                     "months", "last", "accrued", "cp_id", "cp"])
+                                     "pos_ved", "pos_contract", "contract_id", "months", "last", "accrued",
+                                     "cp_id", "cp"])
+    x = x.assign(**{c: x[c].replace("", np.nan) for c in ("position_ru", "pos_ved", "pos_contract")})
     g = (x.sort_values("period").groupby(["owner_id", "person_key"])
          .agg(company=("company", "last"), name_ru=("name_ru", "last"), name_orig=("name_orig", "last"),
-              position_ru=("position_ru", "last"), months=("period", "nunique"), last=("period", "max"),
+              position_ru=("position_ru", "last"), pos_ved=("pos_ved", "last"),
+              pos_contract=("pos_contract", "last"), contract_id=("contract_id", "last"),
+              months=("period", "nunique"), last=("period", "max"),
               accrued=("accrued", "sum"), cp_id=("counterparty_id", "last"), cp=("cp", "last"))
          .reset_index())
+    for c in ("position_ru", "pos_ved", "pos_contract"):
+        g[c] = g[c].fillna("")
     return g.sort_values(["company", "name_ru"])
 
 
@@ -232,3 +242,20 @@ def labor_counterparties(owner_ids) -> dict:
         seen.add((c.owner_id, c.cp_id))
         out.setdefault(c.owner_id, []).append((c.cp_id, c.id, f"{c.cp.name} · {c.cp.tax_id}"))
     return out
+
+
+def positions() -> list[str]:
+    from payroll.models import Position
+    return list(Position.objects.order_by("name").values_list("name", flat=True))
+
+
+def no_position(df: pd.DataFrame, company=None) -> pd.DataFrame:
+    """Сотрудники без должности ни в ведомости, ни в трудовом договоре."""
+    g = unmatched(df, company, everyone=True)
+    if g.empty:
+        return g
+    g = g.loc[(g["pos_ved"].fillna("") == "") & (g["pos_contract"].fillna("") == "")].copy()
+    g["name"] = g["cp"].fillna(g["name_ru"])
+    g["has_contract"] = g["contract_id"].notna().map({True: "да", False: "нет — сначала сопоставьте"})
+    g["position_new"] = ""
+    return g.sort_values(["company", "name"])

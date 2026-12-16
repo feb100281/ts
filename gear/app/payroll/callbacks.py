@@ -13,7 +13,7 @@ from ..retail_sales.callbacks import _money, _n, _pct
 from ..retail_sales.layout import LABEL, MONEY, NUM_COL, PCT
 from . import charts, data, export
 from .config import COLORS, MONTHS_RU
-from .layout import P
+from .layout import P, match_cols
 
 UNLINK = "— отвязать —"
 MONTHS_FULL = ["январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь",
@@ -306,13 +306,14 @@ def register(app):
 
     # ---------------------------------------------------------------- сопоставление
     @app.callback(
-        Output(f"{P}-match", "rowData"), Output(f"{P}-options", "data"),
+        Output(f"{P}-match", "rowData"), Output(f"{P}-options", "data"), Output(f"{P}-match", "columnDefs"),
         Input(f"{P}-version", "data"), Input(f"{P}-company", "value"), Input(f"{P}-match-mode", "value"),
     )
     def match_rows(_v, company, mode):
+        cols = match_cols(data.positions())
         un = data.unmatched(data.load(), company, everyone=(mode == "all"))
         if un.empty:
-            return [], {}
+            return [], {}, cols
         opts = data.labor_counterparties(un["owner_id"].unique())
         lookup = {}
         rows = _records(un, ["accrued"])
@@ -328,10 +329,12 @@ def register(app):
             r["size_options"] = [""] + [lbl for _cp, _ct, lbl in choices] + ([UNLINK] if cur else [])
             r["choice"] = cur or ""
             r["status"] = "✓" if cur else "не сопоставлен"
+            r["pos"] = r["pos0"] = r.get("pos_contract") or ""
+            r["cp_label0"] = r["choice"]
             for cp, ct, lbl in choices:
                 lookup[f"{r['owner_id']}|{lbl}"] = [cp, ct]
             lookup[f"{r['owner_id']}|{UNLINK}"] = [None, None]
-        return rows, lookup
+        return rows, lookup, cols
 
     # в django-plotly-dash глобальный dash.ctx недоступен — каждая кнопка отдельным колбэком
     @app.callback(
@@ -344,7 +347,8 @@ def register(app):
         for ch in (changed if isinstance(changed, list) else [changed] if changed else []):
             d = (ch or {}).get("data") or {}
             if d.get("rid"):
-                cur[d["rid"]] = d.get("choice") or ""
+                cur[d["rid"]] = {"choice": d.get("choice") or "", "choice0": d.get("cp_label0"),
+                                 "pos": d.get("pos") or "", "pos0": d.get("pos0") or ""}
         return cur
 
     @app.callback(
@@ -354,22 +358,51 @@ def register(app):
         prevent_initial_call=True,
     )
     def save(_s, picks, lookup, n, **kw):
-        from payroll.models import PayrollLine
+        from contracts.models import Contracts
+        from payroll.models import PayrollLine, Position
         if not can_manage(kw):
             return dmc.Alert("Нет прав на сопоставление.", color="red", variant="light", mb=10), no_update
-        done = 0
-        for rid, choice in (picks or {}).items():
+        done = pos_done = 0
+        no_contract = []
+        for rid, v in (picks or {}).items():
             owner_id, key = rid.split("|", 1)
-            pick = (lookup or {}).get(f"{owner_id}|{choice or ''}")
-            if not pick:
-                continue
-            done += PayrollLine.objects.filter(owner_id=int(owner_id), person_key=key).update(
-                counterparty_id=pick[0], contract_id=pick[1]) and 1
-        if not done:
-            return dmc.Alert("Не выбрано ни одного контрагента: кликните в жёлтую ячейку «Контрагент», выберите из "
-                             "списка и нажмите «Сохранить».", color="gray", variant="light", mb=10), no_update
-        return (dmc.Alert(f"Сохранено: {done} сотрудник(ов). Привязка применена ко всем их месяцам.",
-                          color="teal", variant="light", mb=10), (n or 0) + 1)
+            v = v if isinstance(v, dict) else {"choice": v}
+            lines = PayrollLine.objects.filter(owner_id=int(owner_id), person_key=key)
+            pick = (lookup or {}).get(f"{owner_id}|{v.get('choice') or ''}")
+            if pick and v.get("choice") != v.get("choice0"):
+                done += lines.update(counterparty_id=pick[0], contract_id=pick[1]) and 1
+            if "pos" in v and (v.get("pos") or "") != (v.get("pos0") or ""):
+                ct = (lines.exclude(contract_id=None).order_by("-period").values_list("contract_id", flat=True)
+                      .first())
+                if not ct:
+                    no_contract.append(lines.values_list("name_ru", flat=True).first() or key[:6])
+                    continue
+                pos = Position.objects.filter(name=v["pos"]).first() if v.get("pos") else None
+                Contracts.objects.filter(pk=ct).update(position=pos)
+                pos_done += 1
+        if not done and not pos_done and not no_contract:
+            return dmc.Alert("Ничего не изменено: кликните в жёлтую ячейку «Контрагент» или «Должность», выберите "
+                             "из списка и нажмите «Сохранить».", color="gray", variant="light", mb=10), no_update
+        parts = []
+        if done:
+            parts.append(f"контрагент: {done} сотрудник(ов), привязка применена ко всем их месяцам")
+        if pos_done:
+            parts.append(f"должность записана в трудовой договор: {pos_done}")
+        if no_contract:
+            parts.append("без трудового договора, должность не сохранена: " + ", ".join(no_contract)
+                         + " — сначала сопоставьте с контрагентом")
+        return (dmc.Alert("Сохранено — " + "; ".join(parts) + ".", color="yellow" if no_contract else "teal",
+                          variant="light", mb=10), (n or 0) + 1)
+
+    @app.callback(
+        Output(f"{P}-nopos-dl", "data"), Input(f"{P}-nopos", "n_clicks"), State(f"{P}-company", "value"),
+        prevent_initial_call=True,
+    )
+    def nopos_download(_n, company, **kw):
+        if not can_manage(kw):
+            return no_update
+        g = data.no_position(data.load(), company)
+        return dcc.send_bytes(export.build_nopos(_records(g)), "Сотрудники без должности.xlsx")
 
     @app.callback(
         Output(f"{P}-rematch-msg", "children"), Output(f"{P}-bump-rematch", "data"),

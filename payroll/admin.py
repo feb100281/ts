@@ -116,7 +116,22 @@ class PayrollLineAdmin(admin.ModelAdmin):
         return super().changelist_view(request, {**(extra_context or {}), **extra})
 
 
-from .models import PayrollDashboard  # noqa: E402
+from .models import PayrollDashboard, Position  # noqa: E402
+
+
+@admin.register(Position)
+class PositionAdmin(admin.ModelAdmin):
+    list_display = ("name", "staff")
+    search_fields = ("name",)
+    ordering = ("name",)
+
+    def get_queryset(self, request):
+        from django.db.models import Count
+        return super().get_queryset(request).annotate(_n=Count("contracts", distinct=True))
+
+    @admin.display(description="Трудовых договоров", ordering="_n")
+    def staff(self, obj):
+        return obj._n
 
 
 @admin.register(PayrollDashboard)

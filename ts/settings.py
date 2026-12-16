@@ -433,6 +433,7 @@ JAZZMIN_SETTINGS = {
         "payroll": "fa-solid fa-money-check-dollar",
         "payroll.PayrollLine": "fa-solid fa-file-invoice-dollar",
         "payroll.PayrollDashboard": "fa-solid fa-chart-column",
+        "payroll.Position": "fa-solid fa-id-badge",
         
         # --- ОТЧЕТЫ / ПРЕЗЕНТАЦИИ ---
         "reports": "fa-solid fa-chart-area",

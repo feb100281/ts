@@ -3,6 +3,20 @@
 from django.db import models
 
 
+class Position(models.Model):
+    """Справочник должностей. Должность сотрудника — в его трудовом договоре (contracts.Contracts.position)."""
+
+    name = models.CharField("Должность", max_length=255, unique=True)
+
+    class Meta:
+        verbose_name = "Должность"
+        verbose_name_plural = "Должности"
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+
 class PayrollLine(models.Model):
     """Строка расчётной ведомости: сотрудник × месяц. Суммы — в валюте компании."""
 

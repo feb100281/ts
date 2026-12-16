@@ -164,6 +164,31 @@ def upload_tab():
     ])
 
 
+def match_cols(positions: list[str]) -> list[dict]:
+    """Колонки «Сопоставления»; список должностей — из справочника."""
+    edit = {"backgroundColor": "#FFFBEB", "fontWeight": 600}
+    return [
+        {"field": "company", "headerName": "Компания", "minWidth": 170},
+        {"field": "name_ru", "headerName": "ФИО в ведомости", "minWidth": 200, "pinned": "left"},
+        {"field": "name_orig", "headerName": "Оригинал", "minWidth": 180},
+        {"field": "months", "headerName": "Месяцев", **NUM_COL, "minWidth": 80},
+        {"field": "last", "headerName": "Последний месяц", "valueFormatter": LABEL("last"), "minWidth": 100},
+        {"field": "status", "headerName": "Статус", "minWidth": 120,
+         "cellStyle": {"styleConditions": [{"condition": "params.value !== '✓'",
+                                            "style": {"color": COLORS["amber"], "fontWeight": 700}},
+                                           {"condition": "params.value === '✓'",
+                                            "style": {"color": COLORS["accent"], "fontWeight": 700}}]}},
+        {"field": "choice", "headerName": "Контрагент ✎", "editable": True, "minWidth": 300,
+         "cellEditor": "agSelectCellEditor",
+         "cellEditorParams": {"function": "sizeOptions(params)"},     # values из params.data.size_options
+         "cellStyle": edit},
+        {"field": "pos_ved", "headerName": "Должность в ведомости", "minWidth": 170},
+        {"field": "pos", "headerName": "Должность (договор) ✎", "editable": True, "minWidth": 220,
+         "cellEditor": "agSelectCellEditor", "cellEditorParams": {"values": [""] + list(positions)},
+         "cellStyle": edit},
+    ]
+
+
 def match_tab():
     return html.Div(style={**PANEL, "marginTop": "14px"}, children=[
         dmc.Group(justify="space-between", align="flex-end", mb=10, children=[
@@ -173,11 +198,14 @@ def match_tab():
                          "«Контрагент», выберите из списка и нажмите «Сохранить» — привязка применится ко всем месяцам "
                          "сотрудника. «Все сотрудники» — посмотреть и исправить уже сделанные привязки "
                          "(«— отвязать —» снимает привязку). Нет в списке — заведите контрагента и трудовой договор, "
-                         "затем «Обновить».",
+                         "затем «Обновить». «Должность (договор)» — из справочника «Должности», сохраняется в "
+                         "трудовой договор и показывается, если в ведомости должности нет.",
                          size="xs", c=COLORS["muted"], maw=900)]),
             dmc.Group(gap=8, children=[
                 dmc.SegmentedControl(id=f"{P}-match-mode", value="todo", size="sm", data=[
                     {"label": "Не сопоставлены", "value": "todo"}, {"label": "Все сотрудники", "value": "all"}]),
+                dmc.Button("Без должности (Excel)", id=f"{P}-nopos", variant="default", size="sm",
+                           leftSection=DashIconify(icon="solar:download-minimalistic-linear", width=16)),
                 dmc.Button("Найти автоматически", id=f"{P}-rematch", variant="default", size="sm",
                            leftSection=DashIconify(icon="solar:magic-stick-3-linear", width=16)),
                 dmc.Button("Сохранить", id=f"{P}-save", color="teal", size="sm",
@@ -186,25 +214,9 @@ def match_tab():
         ]),
         html.Div(id=f"{P}-match-msg"),
         html.Div(id=f"{P}-rematch-msg"),
-        dag.AgGrid(id=f"{P}-match", rowData=[], getRowId="params.data.rid", columnDefs=[
-            {"field": "company", "headerName": "Компания", "minWidth": 170},
-            {"field": "name_ru", "headerName": "ФИО в ведомости", "minWidth": 200, "pinned": "left"},
-            {"field": "name_orig", "headerName": "Оригинал", "minWidth": 200},
-            {"field": "position_ru", "headerName": "Должность", "minWidth": 160},
-            {"field": "months", "headerName": "Месяцев", **NUM_COL, "minWidth": 80},
-            {"field": "last", "headerName": "Последний месяц", "valueFormatter": LABEL("last"), "minWidth": 100},
-            {"field": "status", "headerName": "Статус", "minWidth": 120,
-             "cellStyle": {"styleConditions": [{"condition": "params.value !== '✓'",
-                                                "style": {"color": COLORS["amber"], "fontWeight": 700}},
-                                               {"condition": "params.value === '✓'",
-                                                "style": {"color": COLORS["accent"], "fontWeight": 700}}]}},
-            {"field": "choice", "headerName": "Контрагент ✎", "editable": True, "minWidth": 320,
-             "cellEditor": "agSelectCellEditor",
-             "cellEditorParams": {"function": "sizeOptions(params)"},     # values из params.data.size_options
-             "cellStyle": {"backgroundColor": "#FFFBEB", "fontWeight": 600}},
-        ], defaultColDef={**DEFAULT_COL, "floatingFilter": False}, dashGridOptions={**GRID_OPTS,
-                                                                                    "singleClickEdit": True,
-                                                                                    "stopEditingWhenCellsLoseFocus": True},
+        dag.AgGrid(id=f"{P}-match", rowData=[], getRowId="params.data.rid", columnDefs=match_cols([]),
+                   defaultColDef={**DEFAULT_COL, "floatingFilter": False},
+                   dashGridOptions={**GRID_OPTS, "singleClickEdit": True, "stopEditingWhenCellsLoseFocus": True},
             className="ag-theme-quartz", style={"height": "520px", "width": "100%", **GRID_STYLE}),
     ])
 
@@ -222,6 +234,7 @@ def build():
             dcc.Store(id=f"{P}-bump-match", data=0),
             dcc.Store(id=f"{P}-bump-rematch", data=0),
             dcc.Download(id=f"{P}-download"),
+            dcc.Download(id=f"{P}-nopos-dl"),
             header(),
             dmc.Tabs(id=f"{P}-tabs", value="overview", mt=14, color="teal", children=[
                 dmc.TabsList(children=[

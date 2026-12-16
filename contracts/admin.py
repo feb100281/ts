@@ -666,6 +666,7 @@ class ContractsAdmin(admin.ModelAdmin):
         "title",
         "cp",
         "manager",
+        "position",
     )
 
     list_per_page = 25
@@ -787,7 +788,7 @@ class ContractsAdmin(admin.ModelAdmin):
                     "manager",
                     "is_signed",
                     "regex",
-                    
+                    "position",
                 )
             },
         ),

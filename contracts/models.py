@@ -84,6 +84,9 @@ class Contracts(models.Model):
     st = models.ForeignKey(COA,verbose_name='Счет BS',on_delete=models.CASCADE,blank=True,null=True, related_name='acc_bs', help_text='Счет для BS')
     subconto_bs = models.ForeignKey(CfItems,verbose_name='Субконто BS',on_delete=models.CASCADE,blank=True,null=True, related_name='subconto_bs',help_text='Субконто для BS')
     subconto_pl = models.ForeignKey(CfItems,verbose_name='Субконто PL',on_delete=models.CASCADE,blank=True,null=True, related_name='subconto_pl',help_text='Статья доходов и расходов PL')
+    position = models.ForeignKey("payroll.Position", on_delete=models.SET_NULL, null=True, blank=True,
+                                 related_name="contracts", verbose_name="Должность",
+                                 help_text="Для трудового договора: должность сотрудника из справочника")
     class Meta:
         verbose_name = "Договор"
         verbose_name_plural = "Договоры"        

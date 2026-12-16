@@ -46,3 +46,24 @@ def build(months: pd.DataFrame, people: pd.DataFrame, rows: pd.DataFrame, subtit
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+NOPOS_COLS = [("company", "Компания", "text"), ("name", "Сотрудник", "text"), ("name_orig", "ФИО в ведомости", "text"),
+              ("last", "Последний месяц", "month"), ("has_contract", "Трудовой договор", "text"),
+              ("position_new", "Должность", "text")]
+
+
+def build_nopos(records: list[dict]) -> bytes:
+    """Сотрудники без должности — список для заполнения."""
+    import openpyxl
+    from gear.management.commands import mp
+    df = pd.DataFrame.from_records(records, columns=[c[0] for c in NOPOS_COLS] + ["last_label"])
+    if "last" in df:
+        df["last"] = pd.to_datetime(df["last"], errors="coerce")
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    _table(wb, mp, "Без должности", "Сотрудники без должности", "Должность впишите в справочник и выберите "
+           "на вкладке «Сопоставление»", NOPOS_COLS, df)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
