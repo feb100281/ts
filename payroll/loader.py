@@ -202,9 +202,8 @@ def load_files(paths, owner, log=print) -> list[dict]:
         path, block = ved[per]
         rows, _total, warn = z.parse_vedomost(path, rows=block)
         c = by_month.get(per, [])
-        if not rows and not c:
-            log(f"{per:%m.%Y}: в ведомости нет сотрудников — месяц пропущен")
-            continue
+        if not rows and not c:                         # месяц есть в ведомости, но пустой — очищается
+            log(f"{per:%m.%Y}: в ведомости нет сотрудников")
         if not vzn_files:
             warn.append("нет отчёта «Взносы» — взносы работодателя = 0")
         lines, warn = ru_zup.assemble(rows, c, warn)
