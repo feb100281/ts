@@ -2,6 +2,7 @@
 from pathlib import Path
 
 from django.conf import settings
+from django import forms
 from django.contrib import admin, messages
 from django.db.models import Count, Q, Sum
 from django.shortcuts import redirect
@@ -119,19 +120,62 @@ class PayrollLineAdmin(admin.ModelAdmin):
 from .models import PayrollDashboard, Position  # noqa: E402
 
 
+class PositionForm(forms.ModelForm):
+    class Meta:
+        model = Position
+        fields = ("name", "aliases")
+
+    def validate_unique(self):
+        """Название, которое уже есть, — не ошибка: должности объединяются (см. save_model)."""
+
+
 @admin.register(Position)
 class PositionAdmin(admin.ModelAdmin):
-    list_display = ("name", "staff")
-    search_fields = ("name",)
+    form = PositionForm
+    list_display = ("name", "staff", "aliases_short")
+    search_fields = ("name", "aliases")
     ordering = ("name",)
 
     def get_queryset(self, request):
-        from django.db.models import Count
         return super().get_queryset(request).annotate(_n=Count("contracts", distinct=True))
 
     @admin.display(description="Трудовых договоров", ordering="_n")
     def staff(self, obj):
         return obj._n
+
+    @admin.display(description="Как написано в ведомостях")
+    def aliases_short(self, obj):
+        return ", ".join(obj.alias_list()) or "—"
+
+    def save_model(self, request, obj, form, change):
+        """Переименование: прежнее название — в варианты. Название уже есть — объединить с той должностью."""
+        from contracts.models import Contracts
+        obj.name = " ".join(obj.name.split())
+        old = Position.objects.filter(pk=obj.pk).values_list("name", flat=True).first() if change else None
+        target = Position.objects.filter(name__iexact=obj.name).exclude(pk=obj.pk).first()
+        if target:
+            for a in [old or obj.name, *obj.alias_list()]:
+                target.add_alias(a)
+            target.save()
+            if change:
+                n = Contracts.objects.filter(position_id=obj.pk).update(position=target)
+                Position.objects.filter(pk=obj.pk).delete()
+                messages.info(request, f"Должность «{old}» объединена с «{target.name}»; договоров перенесено: {n}.")
+            request._pos_merged = target
+            return
+        if old and old != obj.name:
+            obj.add_alias(old)
+        super().save_model(request, obj, form, change)
+
+    def response_add(self, request, obj, post_url_continue=None):
+        if getattr(request, "_pos_merged", None):
+            return redirect(reverse("admin:payroll_position_changelist"))
+        return super().response_add(request, obj, post_url_continue)
+
+    def response_change(self, request, obj):
+        if getattr(request, "_pos_merged", None):
+            return redirect(reverse("admin:payroll_position_changelist"))
+        return super().response_change(request, obj)
 
 
 @admin.register(PayrollDashboard)

@@ -20,7 +20,8 @@ def _signature():
     from payroll.models import PayrollLine
     a = PayrollLine.objects.aggregate(n=Count("id"), m=Max("id"), t=Max("loaded_at"), c=Sum("counterparty_id"),
                                       k=Count("counterparty_id"), p=Sum("contract__position_id"))
-    return tuple(a.values())
+    from payroll.models import Position
+    return tuple(a.values()) + (hash(tuple(Position.objects.order_by("id").values_list("name", "aliases"))),)
 
 
 def load(force: bool = False) -> pd.DataFrame:
@@ -48,7 +49,10 @@ def _read() -> pd.DataFrame:
     df["period"] = pd.to_datetime(df["period"])
     df["cur"] = df["cur"].fillna("RUB").str.upper()
     df["name"] = df["cp"].fillna(df["name_ru"].where(df["name_ru"] != "", df["name_orig"]))
-    df["pos_ved"] = df["position_ru"].where(df["position_ru"] != "", df["position"]).fillna("").str.strip()
+    from payroll.models import Position
+    lk = Position.lookup()                         # сокращения из ведомостей → название в справочнике
+    df["pos_ved"] = (df["position_ru"].where(df["position_ru"] != "", df["position"]).fillna("")
+                     .map(lambda v: lk.get(Position.norm(v), " ".join(str(v).split()))))
     df["pos_contract"] = df["pos_contract"].fillna("")
     # должность: из ведомости, а если там пусто — из трудового договора
     df["position_ru"] = df["pos_ved"].where(df["pos_ved"] != "", df["pos_contract"])

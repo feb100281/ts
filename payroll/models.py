@@ -7,6 +7,10 @@ class Position(models.Model):
     """Справочник должностей. Должность сотрудника — в его трудовом договоре (contracts.Contracts.position)."""
 
     name = models.CharField("Должность", max_length=255, unique=True)
+    aliases = models.TextField("Как написано в ведомостях", blank=True, default="",
+                               help_text="По строке на вариант. Прежнее название при переименовании "
+                                         "добавляется сюда само — такие должности в ведомостях показываются "
+                                         "под этим названием")
 
     class Meta:
         verbose_name = "Должность"
@@ -15,6 +19,30 @@ class Position(models.Model):
 
     def __str__(self):
         return self.name
+
+    @staticmethod
+    def norm(text) -> str:
+        return " ".join(str(text or "").split()).lower()
+
+    def alias_list(self) -> list[str]:
+        return [a.strip() for a in (self.aliases or "").splitlines() if a.strip()]
+
+    def add_alias(self, text) -> None:
+        text = " ".join(str(text or "").split())
+        if text and self.norm(text) != self.norm(self.name) and \
+                self.norm(text) not in {self.norm(a) for a in self.alias_list()}:
+            self.aliases = "\n".join(self.alias_list() + [text])
+
+    @classmethod
+    def lookup(cls) -> dict:
+        """Название или вариант из ведомости (в нижнем регистре) → название в справочнике."""
+        out = {}
+        for p in cls.objects.all():
+            for a in p.alias_list():
+                out[cls.norm(a)] = p.name
+        for p in cls.objects.all():
+            out[cls.norm(p.name)] = p.name
+        return out
 
 
 class PayrollLine(models.Model):

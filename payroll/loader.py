@@ -255,6 +255,7 @@ def _write(owner, period, specs, files, warnings, log) -> dict:
     with transaction.atomic():
         removed, _ = PayrollLine.objects.filter(owner=owner, period=period).delete()
         PayrollLine.objects.bulk_create(objs)
+        _positions(objs, log)
 
     acc = sum(o.accrued for o in objs)
     log(f"{owner.name} {period:%m.%Y}: сотрудников {len(objs)}, начислено {acc:,.0f}, "
@@ -264,3 +265,21 @@ def _write(owner, period, specs, files, warnings, log) -> dict:
     if new:
         log(f"  ⚠ не сопоставлены с контрагентами: {len(new)} — " + "; ".join(sorted(new)))
     return {"period": period, "rows": len(objs), "accrued": acc, "new": sorted(new), "warnings": warnings}
+
+
+def _positions(objs, log) -> None:
+    """Новые должности из ведомости — в справочник; трудовому договору без должности — должность из ведомости."""
+    from contracts.models import Contracts
+    from .models import Position
+    lk = Position.lookup()
+    for o in objs:
+        raw = " ".join((o.position_ru or o.position or "").split())
+        if not raw:
+            continue
+        if Position.norm(raw) not in lk:
+            Position.objects.create(name=raw)
+            lk[Position.norm(raw)] = raw
+            log(f"  + новая должность в справочнике: {raw}")
+        if o.contract_id:
+            pos = Position.objects.filter(name=lk[Position.norm(raw)]).first()
+            Contracts.objects.filter(pk=o.contract_id, position__isnull=True).update(position=pos)
