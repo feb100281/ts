@@ -228,6 +228,7 @@
       style="display:none;">
   {% csrf_token %}
   <input type="hidden" name="statement_ids" id="process-selected-ids" value="">
+  <input type="hidden" name="back" id="process-selected-back" value="">
 </form>
 
 <script>
@@ -248,6 +249,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
     const ids = checked.map(cb => cb.value).filter(v => v);
     idsInput.value = ids.join(',');
+    document.getElementById('process-selected-back').value = window.location.pathname + window.location.search;
 
     form.submit();
   });
@@ -364,6 +366,21 @@ document.addEventListener('DOMContentLoaded', function () {
   {{ block.super }}
 
   <style>
+    /* Таблица выписок: шапка и первые колонки закреплены */
+    .results { max-height: 78vh; overflow: auto; }
+    #result_list { border-collapse: separate; border-spacing: 0; }
+    #result_list thead th { position: sticky; top: 0; z-index: 3; background: #eef5fc; }
+    #result_list th:nth-child(1), #result_list td:nth-child(1) { position: sticky; left: 0; z-index: 2;
+      min-width: 44px; width: 44px; background: inherit; }
+    #result_list th:nth-child(2), #result_list td:nth-child(2) { position: sticky; left: 44px; z-index: 2;
+      min-width: 230px; background: inherit; }
+    #result_list th:nth-child(3), #result_list td:nth-child(3) { position: sticky; left: 274px; z-index: 2;
+      min-width: 200px; background: inherit; box-shadow: 2px 0 0 #dbe4ee; }
+    #result_list thead th:nth-child(-n+3) { z-index: 4; background: #eef5fc; }
+    #result_list tbody tr td { background-color: #fff; }
+    #result_list tbody tr:nth-child(even) td { background-color: #f6f8fa; }
+    #result_list .nowrap-num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+
     /* ====== EOD BLOCK (компактнее, аккуратнее) ====== */
     .eod-card{
       border-radius:2px;

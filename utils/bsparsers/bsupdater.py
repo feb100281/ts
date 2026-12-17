@@ -270,6 +270,14 @@ def update_cf_data(filename:str, bs_id):
     if account_number and not BankAccount.objects.filter(account=account_number).exists():
         return "Выписка не загружена: " + "; ".join(notifications or [f"счёт {account_number} не найден"])
 
+    if not filename.lower().endswith("xlsx"):          # выписка 1С без платёжек — загружать нечего
+        from treasury.rf_accounts import _docs
+        if not _docs(filename)[0]:
+            ba = BankAccount.objects.filter(account=account_number).first()
+            if ba:
+                delete_cfdata(start_date, end_date, ba.id)
+            return "Операций в выписке нет — остатки сохранены"
+
     df = make_final_statemens(filename, ts_inn=group_inns())
 
     company_name = "не найдено"

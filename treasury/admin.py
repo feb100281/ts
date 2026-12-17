@@ -494,6 +494,9 @@ class BankStatementsAdmin(admin.ModelAdmin):
             messages.info(request, n)
 
         # вернуть обратно на changelist с теми же фильтрами
+        back = request.POST.get("back") or ""
+        if back.startswith("/admin/") and "//" not in back:
+            return redirect(back)
         return redirect(request.META.get("HTTP_REFERER", ".."))
 
 
@@ -1034,7 +1037,7 @@ class BankStatementsAdmin(admin.ModelAdmin):
         dt = getattr(obj, "dt_sum", None) or 0
         cr = getattr(obj, "cr_sum", None) or 0
         return format_html(
-            '<div style="display:flex;flex-direction:column;gap:2px;line-height:1.15;">'
+            '<div class="nowrap-num" style="display:flex;flex-direction:column;gap:2px;line-height:1.15;">'
             '<div>Дт: <b>{}</b></div>'
             '<div>Кт: <b>{}</b></div>'
             "</div>",
