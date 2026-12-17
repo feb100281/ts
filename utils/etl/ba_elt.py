@@ -182,7 +182,7 @@ def cash_revolution(acc_id, conn):
     case when x.currency = 'RUB' then 0 else 
     fx.rate - COALESCE(LAG(fx.rate) OVER (ORDER BY date), 0) end as fx_diff,
     COALESCE(LAG(b.eb) OVER (ORDER BY x.d::date), 0) as base_bb,
-    b.eb as base_eb
+    COALESCE(b.eb, 0) as base_eb          -- дни до первой операции по счёту: остаток 0
     FROM (
     select 
     a.acc_id,
