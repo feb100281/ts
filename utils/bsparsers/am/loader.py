@@ -455,6 +455,18 @@ def file_sha1(path) -> str:
     return hashlib.sha1(Path(path).read_bytes()).hexdigest()
 
 
+def _own_transfer(r, st: Statement, ours: dict) -> bool:
+    """Перевод между своими счетами в одной валюте: счёт другой стороны — свой, или (перевод через корсчёт
+    банка) номер своего счёта той же валюты есть в назначении."""
+    cur = (st.currency or "").upper()
+    if r.cp_account in ours and r.cp_account != st.account:
+        return (ours[r.cp_account] or "").upper() == cur
+    import re as _re
+    digits = _re.sub(r"\D", "", r.purpose or "")
+    return any(len(a) >= 12 and a.isdigit() and a != st.account and (c or "").upper() == cur and a in digits
+               for a, c in ours.items())
+
+
 def load_statement(path, log=print, bs: BankStatements | None = None, force: bool = False) -> dict:
     path = Path(path)
     digest = file_sha1(path)
@@ -575,8 +587,7 @@ def _load_one(st: Statement, path: Path, digest: str, bs, log, owner=None, ba=No
                 payer_account=r.cp_account if incoming else st.account,
                 reciver_account=st.account if incoming else r.cp_account,
                 # свой счёт в той же валюте — перемещение; в другой валюте — конвертация, не внутригрупповая
-                intercompany=(r.cp_account in ours and r.cp_account != st.account
-                              and (ours[r.cp_account] or "").upper() == (st.currency or "").upper()),
+                intercompany=_own_transfer(r, st, ours),
                 cp_id=cp_map.get(r.cp_account), row_key=r.key,
                 hint=r.hint or None, cp_name_ru=names.get(r.cp_name) or None,
             ))
