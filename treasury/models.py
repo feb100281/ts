@@ -69,7 +69,8 @@ class BankStatements(models.Model):
         owner_id = None
 
         if account_number:
-            ba = BankAccount.objects.select_related("corporate").filter(account=account_number).first()
+            from treasury.rf_accounts import ensure_account
+            ba = ensure_account(self.file.path, account_number, log=lambda *_: None)   # новый счёт — по выписке
             if ba:
                 ba_id = ba.id
                 owner_id = ba.corporate_id

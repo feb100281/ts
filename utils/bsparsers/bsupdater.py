@@ -259,10 +259,14 @@ def update_cf_data(filename:str, bs_id):
 
     bank, start_date, end_date, bb, eb = get_bs_details(filepath=filename)
     account_number = bank    
-    
-    df = make_final_statemens(filename)
 
+    from treasury.rf_accounts import ensure_account, group_inns
     notifications = []
+    ensure_account(filename, account_number, log=notifications.append)    # счёта нет — завести по выписке
+    if account_number and not BankAccount.objects.filter(account=account_number).exists():
+        return "Выписка не загружена: " + "; ".join(notifications or [f"счёт {account_number} не найден"])
+
+    df = make_final_statemens(filename, ts_inn=group_inns())
 
     company_name = "не найдено"
     bank_name = "не найдено"
