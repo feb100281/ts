@@ -694,6 +694,13 @@ class BankStatementsAdmin(admin.ModelAdmin):
                 selected_date = None
 
         extra_context["selected_date"] = selected_date
+        from urllib.parse import urlencode
+        q = {"intercompany__exact": 1}                 # «Открыть» — с теми же компанией и счётом
+        if owner_id:
+            q["owner__id__exact"] = owner_id
+        if ba_id:
+            q["ba__id__exact"] = ba_id
+        extra_context["ic_link"] = reverse("admin:treasury_cfdata_changelist") + "?" + urlencode(q)
 
         # =========================================================
         # ✅ ГЛОБАЛЬНЫЙ КОНТРОЛЬ ВНУТРИГРУППОВЫХ (НЕ в разрезе выписки)

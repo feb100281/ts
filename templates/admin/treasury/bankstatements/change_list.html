@@ -792,7 +792,7 @@ document.addEventListener('DOMContentLoaded', function () {
           {% endif %}
         </div>
 
-        <a href="{% url 'admin:treasury_cfdata_changelist' %}?intercompany__exact=1"
+        <a href="{{ ic_link|default:'?' }}"
            class="eod-icon-btn eod-xlsx-btn"
            title="Открыть внутригрупповые">
           <span class="xlsx-txt">Открыть</span>
