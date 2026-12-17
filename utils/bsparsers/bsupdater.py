@@ -264,11 +264,16 @@ def update_cf_data(filename:str, bs_id):
     bank, start_date, end_date, bb, eb = get_bs_details(filepath=filename)
     account_number = bank    
 
+    from treasury.models import BankStatements, CfData
     from treasury.rf_accounts import ensure_account, group_inns
     notifications = []
-    ensure_account(filename, account_number, log=notifications.append)    # счёта нет — завести по выписке
-    if account_number and not BankAccount.objects.filter(account=account_number).exists():
+    ba0 = ensure_account(filename, account_number, log=notifications.append)    # счёта нет — завести по выписке
+    if account_number and ba0 is None:
         return "Выписка не загружена: " + "; ".join(notifications or [f"счёт {account_number} не найден"])
+    # шапка выписки — по файлу (счёт, компания, период, остатки): могла быть сохранена до того, как счёт завели
+    BankStatements.objects.filter(pk=bs_id).update(ba=ba0, owner_id=ba0.corporate_id if ba0 else None,
+                                                   start=start_date, finish=end_date, bb=bb, eb=eb)
+    CfData.objects.filter(bs_id=bs_id).delete()          # строки этой выписки загружаются заново
 
     if not filename.lower().endswith("xlsx"):          # выписка 1С без платёжек — загружать нечего
         from treasury.rf_accounts import _docs
