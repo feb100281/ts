@@ -27,8 +27,12 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))   # корень проекта ts: общий разбор 1С
+from utils.bsparsers import onec  # noqa: E402
+
 CLOSED = "00 ЗАКРЫТЫЕ СЧЕТА"
 DUPS, UNKNOWN = "_ДУБЛИ", "_НЕ РАЗОБРАНО"
+SOURCES = "_ИСХОДНЫЕ (несколько счетов)"
 JOURNAL = "_журнал раскладки.csv"
 OTHER = "ПРОЧЕЕ"
 SKIP_EXT = {".command", ".app"}
@@ -155,8 +159,48 @@ def read_1c(p: Path) -> Info | None:
     en = [mk(*reversed(v.split("."))) for v in g("ДатаКонца") if v.count(".") == 2]
     st, en = [x for x in st if x], [x for x in en if x]
     sender = (g("Отправитель") or [""])[0]
-    return Info(bank_of(sender), accs[0] if accs else None, None,
-                min(st) if st else None, max(en) if en else None, "1С")
+    parsed = onec.parse(t.splitlines())
+    main = parsed.main()
+    acc = main.account if main else (accs[0] if accs else None)
+    bank = bank_of(sender) or (bank_of(onec.own_bank(parsed, acc)) if acc else None)   # «Банк Клиент Онлайн»
+    return Info(bank, acc, None, min(st) if st else None, max(en) if en else None, "1С")
+
+
+def split_multi(root: Path, files: list[Path], apply: bool, log) -> bool:
+    """Выписка 1С с несколькими счетами → отдельный файл на каждый счёт с движением; исходник — в SOURCES."""
+    done = False
+    for p in files:
+        if p.suffix.lower() != ".txt":
+            continue
+        raw = p.read_bytes()
+        if b"1CClientBankExchange" not in raw[:300]:
+            continue
+        parsed = onec.parse(raw.decode("cp1251", "replace").splitlines())
+        if len(parsed.sections) < 2:
+            continue
+        parts = onec.split(parsed)
+        empty = [s.account for s in parsed.sections if s.account not in parts]
+        log(f"  {p.relative_to(root)}: счетов в файле {len(parsed.sections)} — разбивка: "
+            + ", ".join(f"…{a[-4:]} ({len(parsed.docs_of(a))} опер.)" for a in parts)
+            + (f"; без движения: " + ", ".join(f"…{a[-4:]}" for a in empty) if empty else ""))
+        if not apply:
+            continue
+        for acc, text in parts.items():
+            out = p.with_name(f"{p.stem}_{acc}.txt")
+            n = 2
+            while out.exists():
+                out = p.with_name(f"{p.stem}_{acc} ({n}).txt")
+                n += 1
+            out.write_bytes(text.encode("cp1251", "replace"))
+        dst = root / SOURCES / p.name
+        n = 2
+        while dst.exists():
+            dst = (root / SOURCES / p.name).with_name(f"{p.stem} ({n}){p.suffix}")
+            n += 1
+        dst.parent.mkdir(exist_ok=True)
+        p.rename(dst)
+        done = True
+    return done
 
 
 def dates(text: str, wide: bool = False) -> tuple[date | None, date | None]:
@@ -297,7 +341,7 @@ def placed(parts: tuple) -> bool:
 def skip(rel: Path) -> bool:
     n = rel.name
     return (n.startswith((".", "~$")) or n in (JOURNAL, "Icon\r", "Icon") or rel.suffix.lower() in SKIP_EXT
-            or rel.parts[0] == DUPS or placed(rel.parts))
+            or rel.parts[0] in (DUPS, SOURCES) or placed(rel.parts))
 
 
 def make_dirs(root: Path, folder: Path) -> list[tuple[Path, Path]]:
@@ -329,6 +373,8 @@ def remap(p: Path, moves: list[tuple[Path, Path]]) -> Path:
 
 def sort_folder(root: Path, apply: bool, log=print) -> Counter:
     files = sorted(p for p in root.rglob("*") if p.is_file() and not skip(p.relative_to(root)))
+    if split_multi(root, files, apply, log):         # после разбивки — заново: появились файлы по счетам
+        files = sorted(p for p in root.rglob("*") if p.is_file() and not skip(p.relative_to(root)))
     stats = Counter({"файлов": len(files)})
     if not files:
         log("Новых файлов нет.")

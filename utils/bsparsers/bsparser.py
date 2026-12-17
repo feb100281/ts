@@ -182,6 +182,16 @@ def bs_to_dict(filepath: str) -> pd.DataFrame:
             entry[parts[0]] = parts[1]
         init_dic_list.append(entry)
 
+    from .onec import parse
+    parsed = parse(lines)
+    if len(parsed.sections) > 1:                       # в файле несколько счетов — основной, с платёжками
+        sec = parsed.main()
+        acc = sec.account
+        keys = ("ПлательщикСчет", "ПлательщикРасчСчет", "ПолучательСчет", "ПолучательРасчСчет")
+        rows = [e for e in init_dic_list if acc in {e.get(k) for k in keys}]
+        when = lambda k: pd.to_datetime(sec.values.get(k, ""), errors="coerce", dayfirst=True)
+        return (pd.DataFrame(rows), acc, when("ДатаНачала"), when("ДатаКонца"),
+                sec.num("НачальныйОстаток"), sec.num("КонечныйОстаток"))
     return pd.DataFrame(init_dic_list), get_bank_account(lines), get_start_date(lines), get_end_date(lines),get_bb(lines),get_eb(lines)
 
 def get_bs_details(filepath:str):
