@@ -104,7 +104,7 @@ def find_contracts(bs_id):
 
     -- 2. Подбираем договоры только для нужного bs_id
     WITH contract_patterns AS (
-        SELECT c.id AS contract_id, c.regex AS pattern
+        SELECT c.id AS contract_id, c.regex AS pattern, c.owner_id
         FROM contracts_contracts c
         JOIN corporate_owners o ON o.id = c.owner_id
         WHERE c.regex IS NOT NULL AND c.regex <> ''
@@ -117,6 +117,7 @@ def find_contracts(bs_id):
         FROM treasury_cfdata d
         JOIN contract_patterns cp
           ON d.temp IS NOT NULL
+         AND cp.owner_id = d.owner_id                  -- только договоры компании этой выписки
          AND d.temp ~* cp.pattern
         WHERE d.bs_id = %(bs_id)s
         ORDER BY d.id, length(cp.pattern) DESC, cp.contract_id ASC
@@ -150,6 +151,7 @@ def contracts_exceptions_cp(bs_id):
         SET contract_id = %(contract_id)s
         WHERE bs_id = %(bs_id)s
           AND cp_id = %(cp_id)s
+          AND owner_id = %(owner_id)s
           AND temp IS NOT NULL
           AND temp ~* %(pattern)s
           AND contract_id IS NULL
@@ -158,7 +160,8 @@ def contracts_exceptions_cp(bs_id):
     total = 0
 
     qs = ContractsRexex.objects.filter(Q(contract__owner__country="RU") | Q(contract__owner__country__isnull=True)
-                                       | Q(contract__owner__country="")).values("cp_id", "regex", "contract_id")
+                                       | Q(contract__owner__country="")).values("cp_id", "regex", "contract_id",
+                                                                             "contract__owner_id")
 
     with connection.cursor() as cursor:
         for row in qs:
@@ -167,6 +170,7 @@ def contracts_exceptions_cp(bs_id):
                 "cp_id": row["cp_id"],
                 "pattern": row["regex"],
                 "contract_id": row["contract_id"],
+                "owner_id": row["contract__owner_id"],
             })
             total += cursor.rowcount
 

@@ -270,7 +270,7 @@ class BankStatementsAdmin(admin.ModelAdmin):
 
     list_display = (
         "period",
-
+        "owner_short",
         "ba_pretty",
         "bb_pretty",
         "turnover",
@@ -1047,6 +1047,10 @@ class BankStatementsAdmin(admin.ModelAdmin):
         rows = getattr(obj, "rows", None) or 0
         return badge(str(rows), "green" if rows > 0 else "amber")
 
+    @admin.display(description="Компания", ordering="owner__name")
+    def owner_short(self, obj):
+        return format_html('<b style="white-space:nowrap">{}</b>', obj.owner.name) if obj.owner_id else "—"
+
     @admin.display(description="Статус")
     def status(self, obj):
         rows = getattr(obj, "rows", None) or 0
@@ -1115,11 +1119,15 @@ class CfDataAdminForm(forms.ModelForm):
         elif self.instance and getattr(self.instance, "cp_id", None):
             cp = self.instance.cp
 
+        owner_id = getattr(self.instance, "owner_id", None)
+        qs = Contracts.objects.select_related("cp", "title").order_by("cp__name", "-date")
+        if owner_id:
+            qs = qs.filter(owner_id=owner_id)           # только договоры компании этой операции
         if cp:
-            self.fields["contract"].queryset = Contracts.objects.filter(cp=cp).order_by("-date")
-        else:
-            # если контрагент не определён — ничего не показываем
-            self.fields["contract"].queryset = Contracts.objects.none()
+            qs = qs.filter(cp=cp)
+        elif not owner_id:
+            qs = qs.none()                              # ни контрагента, ни компании — выбирать не из чего
+        self.fields["contract"].queryset = qs
 
 
 
