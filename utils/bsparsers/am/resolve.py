@@ -106,15 +106,22 @@ def resolve(owner_id: int, ids=None, dry: bool = False, log=print) -> dict:
     qs = CfData.objects.filter(owner_id=owner_id, manual=False).exclude(splits__isnull=False)
     if ids is not None:
         qs = qs.filter(id__in=list(ids))
-    rows = qs.values("id", "dt", "payer_account", "reciver_account", "ba__account", "temp", "temp_ru",
-                     "cp_bs_name", "intercompany", *FIELDS)
+    rows = qs.values("id", "dt", "payer_account", "reciver_account", "ba__account", "ba__currency", "temp",
+                     "temp_ru", "cp_bs_name", "intercompany", *FIELDS)
     conv = CfItems.objects.filter(code="410201").values_list("id", flat=True).first()
+    own_tr = CfItems.objects.filter(code="410101").values_list("id", flat=True).first()
+    from corporate.models import BankAccount
+    own_cur = dict(BankAccount.objects.filter(corporate_id=owner_id).values_list("account", "currency"))
     changed, changes, hits = [], [], Counter()
     total = with_contract = 0
     for r in rows:
         total += 1
         op = dict(r, owner=owner_id, ba_account=r["ba__account"])
         res = resolve_one(op, **ctx)
+        other = r["payer_account"] if (r["dt"] or 0) > 0 else r["reciver_account"]
+        if (conv and own_tr and res.cfitem == own_tr and other in own_cur
+                and (own_cur[other] or "").upper() != (r["ba__currency"] or "").upper()):
+            res.cfitem = conv            # перевод между своими счетами в разных валютах — конвертация
         if res.rule:
             hits[res.rule] += 1
         if res.contract:

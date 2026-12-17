@@ -547,7 +547,7 @@ def _load_one(st: Statement, path: Path, digest: str, bs, log, owner=None, ba=No
             kept.append(r)
         new_rows = kept
 
-        ours = set(BankAccount.objects.values_list("account", flat=True))
+        ours = dict(BankAccount.objects.values_list("account", "currency"))
         cp_map = dict(CounterpartyAccount.objects.filter(
             account__in={r.cp_account for r in new_rows}).values_list("account", "cp_id"))
         if cash:                                           # касса: текст уже по-русски
@@ -574,7 +574,10 @@ def _load_one(st: Statement, path: Path, digest: str, bs, log, owner=None, ba=No
                 temp=r.purpose, temp_ru=tr.get(r.purpose), op_type=r.op_type, cp_bs_name=r.cp_name,
                 payer_account=r.cp_account if incoming else st.account,
                 reciver_account=st.account if incoming else r.cp_account,
-                intercompany=r.cp_account in ours and r.cp_account != st.account, cp_id=cp_map.get(r.cp_account), row_key=r.key,
+                # свой счёт в той же валюте — перемещение; в другой валюте — конвертация, не внутригрупповая
+                intercompany=(r.cp_account in ours and r.cp_account != st.account
+                              and (ours[r.cp_account] or "").upper() == (st.currency or "").upper()),
+                cp_id=cp_map.get(r.cp_account), row_key=r.key,
                 hint=r.hint or None, cp_name_ru=names.get(r.cp_name) or None,
             ))
         HintRule.objects.bulk_create([HintRule(hint=h) for h in {o.hint for o in objs if o.hint}],
