@@ -265,7 +265,7 @@ def update_cf_data(filename:str, bs_id):
     account_number = bank    
 
     from treasury.models import BankStatements, CfData
-    from treasury.rf_accounts import ensure_account, group_inns
+    from treasury.rf_accounts import ensure_account
     notifications = []
     ba0 = ensure_account(filename, account_number, log=notifications.append)    # счёта нет — завести по выписке
     if account_number and ba0 is None:
@@ -283,7 +283,10 @@ def update_cf_data(filename:str, bs_id):
                 delete_cfdata(start_date, end_date, ba.id)
             return "Операций в выписке нет — остатки сохранены"
 
-    df = make_final_statemens(filename, ts_inn=group_inns())
+    # внутригрупповая — только операция со своим же ИНН (перевод между счетами одной компании);
+    # переводы между компаниями группы галочку не получают — разносятся статьёй
+    own_inn = [ba0.corporate.inn] if ba0 and ba0.corporate.inn else None
+    df = make_final_statemens(filename, ts_inn=own_inn)
 
     company_name = "не найдено"
     bank_name = "не найдено"
