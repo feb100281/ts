@@ -1,0 +1,26 @@
+{% extends "admin/change_list.html" %}
+{% load humanize %}
+{% block content_title %}
+{% include "admin/_data_card.html" %}
+{% include "admin/_list_style.html" %}
+<div class="data-card">
+  <div class="data-card-kicker">Расчётные ведомости</div>
+  <div class="data-card-title">Зарплата</div>
+  <p class="data-card-lead">Загрузка ведомостей, сопоставление сотрудников с контрагентами, графики и Excel — в дашборде «Зарплата».
+    Ниже — строки ведомостей для поиска и проверки.</p>
+  <div class="data-card-actions">
+    <a class="data-card-btn" href="/apps/app/payroll_app/" target="_blank" rel="noopener">Открыть дашборд и загрузку ↗</a>
+  </div>
+  {% if pr_new %}<div class="data-card-alert"><b>Не сопоставлены с контрагентами: {{ pr_new }}</b> — вкладка «Сопоставление» в дашборде.</div>{% endif %}
+  {% if pr_months %}
+  <table class="data-card-table">
+    <thead><tr><th>Компания</th><th>Месяц</th><th class="num">Начислено</th><th class="num">Подоходный</th><th class="num">Сотрудников</th><th class="num">Не сопоставлено</th></tr></thead>
+    <tbody>{% for m in pr_months|slice:":12" %}
+      <tr><td>{{ m.owner__name }}</td><td>{{ m.period|date:"m.Y" }}</td>
+        <td class="num">{{ m.accrued|floatformat:0|intcomma }}</td><td class="num">{{ m.tax|floatformat:0|intcomma }}</td>
+        <td class="num">{{ m.rows }}</td><td class="num">{% if m.new %}<span class="warn">{{ m.new }}</span>{% else %}—{% endif %}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {% endif %}
+</div>
+{% endblock %}

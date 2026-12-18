@@ -1,0 +1,27 @@
+{% extends "admin/change_list.html" %}
+{% load humanize %}
+{% block content_title %}
+{% include "admin/_data_card.html" %}
+{% include "admin/_list_style.html" %}
+<div class="data-card">
+  <div class="data-card-kicker">Армения · 1С</div>
+  <div class="data-card-title">Розничные продажи</div>
+  <p class="data-card-lead">Загрузка файлов продаж, графики и отчёты — в дашборде: кнопка «Загрузить продажи» в шапке.
+    Заменяются только дни, которые есть в файле; повторная загрузка того же файла пропускается. После загрузки — шестерёнка, чтобы обновился P&amp;L.</p>
+  <div class="data-card-actions">
+    <a class="data-card-btn" href="/apps/app/retail_sales_app/" target="_blank" rel="noopener">Открыть дашборд и загрузку ↗</a>
+    <a class="data-card-link" href="{% url 'admin:sales_retailsale_log' %}" target="_blank">Журнал загрузки</a>
+    <a class="data-card-link" href="{% url 'admin:sales_retailsalename_changelist' %}">Переводы наименований</a>
+  </div>
+  {% if am_months %}
+  <table class="data-card-table">
+    <thead><tr><th>Компания</th><th>Месяц</th><th class="num">Продажи нетто без НДС</th><th class="num">Себестоимость</th><th class="num">Строк</th></tr></thead>
+    <tbody>{% for m in am_months|slice:":12" %}
+      <tr><td>{{ m.owner__name }}</td><td>{{ m.period|date:"m.Y" }}</td>
+        <td class="num">{{ m.net|floatformat:0|intcomma }}</td><td class="num">{{ m.cost_net|floatformat:0|intcomma }}</td>
+        <td class="num">{{ m.rows|intcomma }}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,3 +1,4 @@
+from django.db.models import Q
 # Скрипты для апдейта выписок
 
 from django.conf import settings
@@ -103,9 +104,11 @@ def find_contracts(bs_id):
 
     -- 2. Подбираем договоры только для нужного bs_id
     WITH contract_patterns AS (
-        SELECT id AS contract_id, regex AS pattern
-        FROM contracts_contracts
-        WHERE regex IS NOT NULL AND regex <> ''
+        SELECT c.id AS contract_id, c.regex AS pattern, c.owner_id
+        FROM contracts_contracts c
+        JOIN corporate_owners o ON o.id = c.owner_id
+        WHERE c.regex IS NOT NULL AND c.regex <> ''
+          AND coalesce(o.country, 'RU') = 'RU'          -- договоры зарубежных компаний к выпискам РФ не подбираются
     ),
     matched AS (
         SELECT DISTINCT ON (d.id)
@@ -114,6 +117,7 @@ def find_contracts(bs_id):
         FROM treasury_cfdata d
         JOIN contract_patterns cp
           ON d.temp IS NOT NULL
+         AND cp.owner_id = d.owner_id                  -- только договоры компании этой выписки
          AND d.temp ~* cp.pattern
         WHERE d.bs_id = %(bs_id)s
         ORDER BY d.id, length(cp.pattern) DESC, cp.contract_id ASC
@@ -147,6 +151,7 @@ def contracts_exceptions_cp(bs_id):
         SET contract_id = %(contract_id)s
         WHERE bs_id = %(bs_id)s
           AND cp_id = %(cp_id)s
+          AND owner_id = %(owner_id)s
           AND temp IS NOT NULL
           AND temp ~* %(pattern)s
           AND contract_id IS NULL
@@ -154,7 +159,9 @@ def contracts_exceptions_cp(bs_id):
 
     total = 0
 
-    qs = ContractsRexex.objects.values("cp_id", "regex", "contract_id")
+    qs = ContractsRexex.objects.filter(Q(contract__owner__country="RU") | Q(contract__owner__country__isnull=True)
+                                       | Q(contract__owner__country="")).values("cp_id", "regex", "contract_id",
+                                                                             "contract__owner_id")
 
     with connection.cursor() as cursor:
         for row in qs:
@@ -163,6 +170,7 @@ def contracts_exceptions_cp(bs_id):
                 "cp_id": row["cp_id"],
                 "pattern": row["regex"],
                 "contract_id": row["contract_id"],
+                "owner_id": row["contract__owner_id"],
             })
             total += cursor.rowcount
 
@@ -242,15 +250,43 @@ def owner_id_to_null(bs_id,owner_tax_id):
 # Это основныя функция которая вызывается по кнопке migrate из админки и готовит df для записи в CfData
 # --------------------------
 
+def delete_cfdata(start_date,end_date,ba_id):
+    q = """
+    DELETE FROM public.treasury_cfdata
+    where date between %(start_date)s and %(end_date)s and ba_id = %(ba_id)s    
+    """
+    with connection.cursor() as cursor:
+        cursor.execute(q, {"start_date": start_date,"end_date":end_date,'ba_id':ba_id})
+
 
 def update_cf_data(filename:str, bs_id):
 
     bank, start_date, end_date, bb, eb = get_bs_details(filepath=filename)
     account_number = bank    
-    
-    df = make_final_statemens(filename)
 
+    from treasury.models import BankStatements, CfData
+    from treasury.rf_accounts import ensure_account
     notifications = []
+    ba0 = ensure_account(filename, account_number, log=notifications.append)    # счёта нет — завести по выписке
+    if account_number and ba0 is None:
+        return "Выписка не загружена: " + "; ".join(notifications or [f"счёт {account_number} не найден"])
+    # шапка выписки — по файлу (счёт, компания, период, остатки): могла быть сохранена до того, как счёт завели
+    BankStatements.objects.filter(pk=bs_id).update(ba=ba0, owner_id=ba0.corporate_id if ba0 else None,
+                                                   start=start_date, finish=end_date, bb=bb, eb=eb)
+    CfData.objects.filter(bs_id=bs_id).delete()          # строки этой выписки загружаются заново
+
+    if not filename.lower().endswith("xlsx"):          # выписка 1С без платёжек — загружать нечего
+        from treasury.rf_accounts import _docs
+        if not _docs(filename)[0]:
+            ba = BankAccount.objects.filter(account=account_number).first()
+            if ba:
+                delete_cfdata(start_date, end_date, ba.id)
+            return "Операций в выписке нет — остатки сохранены"
+
+    # внутригрупповая — только операция со своим же ИНН (перевод между счетами одной компании);
+    # переводы между компаниями группы галочку не получают — разносятся статьёй
+    own_inn = [ba0.corporate.inn] if ba0 and ba0.corporate.inn else None
+    df = make_final_statemens(filename, ts_inn=own_inn)
 
     company_name = "не найдено"
     bank_name = "не найдено"
@@ -267,7 +303,8 @@ def update_cf_data(filename:str, bs_id):
             ba_id = ba.id
             owner_id = ba.corporate_id
             owner_inn = ba.corporate.inn  
-            
+    
+    delete_cfdata(start_date,end_date,ba_id)
 
     df['vat_rate'] = None
 

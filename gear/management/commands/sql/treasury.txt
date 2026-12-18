@@ -1,0 +1,157 @@
+-- ============================================================
+-- ОСТАТКИ ДЕНЕЖНЫХ СРЕДСТВ НА ОТЧЁТНУЮ ДАТУ
+--
+-- Одна длинная таблица на два блока:
+--   block = 'BANK' — расшифровка по банковским счетам;
+--   block = 'WB'   — баланс личного кабинета маркетплейса.
+--
+-- Источники — витрины учётной системы: ba_balance_csv (обороты по
+-- счетам), corporate_bankaccount (справочник счетов, валюта и признак
+-- действующего), wb_balance_for_csv (ежедневный баланс WB).
+--
+-- Счёт в валюте, отличной от валюты пакета: остаток = остаток в валюте
+-- счёта (по выпискам) × курс ЦБ на отчётную дату; разница с оборотами,
+-- пересчитанными по курсам дат операций, — курсовая разница (fx).
+-- ============================================================
+
+CREATE OR REPLACE TEMP TABLE treasury AS
+
+WITH pkg AS (
+    SELECT COALESCE(MAX(currency), 'RUB') AS cur FROM scope_flags
+),
+
+rate_on AS (                     -- курс к рублю на отчётную дату
+    SELECT upper(currency) AS cur, arg_max(rate::DOUBLE, date) AS rate
+    FROM pg.public.macro_currencyrate
+    WHERE base_currency = 'RUB' AND date <= $date_from
+    GROUP BY 1
+),
+
+native AS (                      -- остаток в валюте счёта по выпискам
+    SELECT ba.bs_acc_id AS acc_id,
+           ROUND(SUM(COALESCE(d.dt, 0) - COALESCE(d.cr, 0)), 2) AS native
+    FROM pg.public.treasury_cfdata d
+    JOIN pg.corporate_bankaccount ba ON ba.id = d.ba_id
+    WHERE d.date <= $date_from
+    GROUP BY 1
+),
+
+turn AS (
+
+    SELECT
+        t.acc_id,
+        t."Банковский счет" AS name,
+        ba.currency AS currency,
+
+        CASE
+            WHEN ba.is_active THEN 'Действующий'
+            ELSE 'Закрыт'
+        END AS status,
+
+        ROUND(SUM(t."Поступления"), 2) AS inflow,
+        ROUND(SUM(t."Расход"), 2) AS outflow,
+        ROUND(SUM(t."Поступления") - SUM(t."Расход"), 2) AS book
+
+    FROM pg.ba_balance_csv t
+
+    JOIN pg.corporate_bankaccount ba
+        ON ba.bs_acc_id = t.acc_id
+
+    WHERE t.date_from <= $date_from
+
+    GROUP BY
+        t.acc_id,
+        t."Банковский счет",
+        ba.currency,
+        ba.is_active
+),
+
+ba AS (
+    SELECT
+        t.name, t.currency, t.status, t.inflow, t.outflow,
+        CASE WHEN upper(t.currency) = p.cur OR n.native IS NULL THEN t.book
+             ELSE ROUND(n.native
+                        * CASE WHEN upper(t.currency) = 'RUB' THEN 1 ELSE ra.rate END
+                        / NULLIF(CASE WHEN p.cur = 'RUB' THEN 1 ELSE rp.rate END, 0), 2)
+        END AS balance,
+        CASE WHEN upper(t.currency) = p.cur OR n.native IS NULL THEN NULL ELSE n.native END AS native
+    FROM turn t
+    CROSS JOIN pkg p
+    LEFT JOIN native n ON n.acc_id = t.acc_id
+    LEFT JOIN rate_on ra ON ra.cur = upper(t.currency)
+    LEFT JOIN rate_on rp ON rp.cur = p.cur
+),
+
+
+-- накопительно с начала работы с площадкой
+wb_agg AS (
+
+    SELECT
+        ROUND(SUM("К перечислению продавцу"), 2) AS payable,
+        ROUND(SUM("Вывод средств"), 2) AS withdrawn
+
+    FROM pg.wb_balance_for_csv
+
+    WHERE date_from <= $date_from
+),
+
+
+-- состояние баланса на последнюю доступную дату не позже отчётной
+wb_last AS (
+
+    SELECT
+        date_from,
+        ROUND("Конечный баланс без ДВП ", 2) AS balance_no_transit,
+        ROUND("Деньги в пути (ДВП)", 2) AS transit,
+        ROUND("Конечный баланс", 2) AS balance
+
+    FROM pg.wb_balance_for_csv
+
+    WHERE date_from = (
+        SELECT MAX(date_from)
+        FROM pg.wb_balance_for_csv
+        WHERE date_from <= $date_from
+    )
+)
+
+
+SELECT
+    'BANK' AS block,
+    name,
+    currency,
+    status,
+    inflow,
+    outflow,
+    balance,
+    NULL::DOUBLE AS transit,
+    NULL::DOUBLE AS balance_no_transit,
+    NULL::DATE AS as_of,
+    native::DOUBLE AS native,
+    CASE WHEN native IS NULL THEN NULL ELSE balance - (inflow - outflow) END::DOUBLE AS fx
+
+FROM ba
+
+UNION ALL
+
+SELECT
+    'WB' AS block,
+    'Баланс маркетплейса WB' AS name,
+    'RUB' AS currency,
+    'Личный кабинет' AS status,
+    a.payable AS inflow,
+    a.withdrawn AS outflow,
+    l.balance,
+    l.transit,
+    l.balance_no_transit,
+    l.date_from::DATE AS as_of,
+    NULL::DOUBLE AS native,
+    NULL::DOUBLE AS fx
+
+FROM wb_agg a
+CROSS JOIN wb_last l
+
+ORDER BY
+    block,
+    status,
+    balance DESC
+;
