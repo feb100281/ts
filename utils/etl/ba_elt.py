@@ -61,19 +61,39 @@ def insert_normizized(conn):
             ROUND(t.dt * 100, 0)::bigint AS base_dt,
             ROUND(t.cr * 100, 0)::bigint AS base_cr,
             t.temp AS description
-        FROM public.treasury_cfdata t
+        FROM (
+            -- сплиты вместо операции, если их сумма равна операции до копейки
+            -- (реестры зарплаты — по сотрудникам); иначе операция целиком
+            WITH ok AS (
+                SELECT s.transaction_id
+                FROM public.treasury_cfsplits s
+                JOIN public.treasury_cfdata d ON d.id = s.transaction_id
+                GROUP BY s.transaction_id, d.dt, d.cr
+                HAVING COALESCE(SUM(s.dt), 0) = COALESCE(d.dt, 0)
+                   AND COALESCE(SUM(s.cr), 0) = COALESCE(d.cr, 0)
+            )
+            SELECT d.date, d.ba_id, d.contract_id, d.cfitem_id, d.dt, d.cr, d.temp
+            FROM public.treasury_cfdata d
+            WHERE d.id NOT IN (SELECT transaction_id FROM ok)
+            UNION ALL
+            SELECT d.date, d.ba_id,
+                   COALESCE(s.contract_id, d.contract_id), COALESCE(s.cfitem_id, d.cfitem_id),
+                   COALESCE(s.dt, 0), COALESCE(s.cr, 0), COALESCE(s.temp, d.temp)
+            FROM public.treasury_cfsplits s
+            JOIN public.treasury_cfdata d ON d.id = s.transaction_id
+            WHERE s.transaction_id IN (SELECT transaction_id FROM ok)
+        ) t
         JOIN public.corporate_bankaccount b
         ON t.ba_id = b.id
-        JOIN public.corporate_owners o                              -- только компании группы РФ
-        ON o.id = b.corporate_id AND o.report_group = 'Трендсеттер РФ'
         LEFT JOIN LATERAL (
             SELECT r.rate
             FROM public.macro_currencyrate r
-            WHERE r.date = t.date
+            WHERE r.date <= t.date                    -- последний курс ЦБ на дату операции
             AND r.currency = b.currency
-            ORDER BY r.date
+            ORDER BY r.date DESC
             LIMIT 1
         ) fx ON TRUE
+        WHERE t.contract_id IS NOT NULL               -- в книгу идут только разнесённые по договору операции
     ) x  
     """
     with conn.cursor() as cur:
@@ -91,12 +111,13 @@ def fletch_accounts(conn) -> dict:
     Args:
         conn (_type_): _description_
     """
+    # переоценка в рублях — только для счетов РФ; у зарубежных компаний своя валюта учёта
     q = """
-    SELECT ba_id, acc_id, currency, is_active, min_date, max_date
-	FROM gl.v_bank_acounts v                                      -- только компании группы РФ
-    WHERE v.ba_id IN (SELECT b.id FROM public.corporate_bankaccount b
-                      JOIN public.corporate_owners o ON o.id = b.corporate_id
-                      WHERE o.report_group = 'Трендсеттер РФ');
+    SELECT v.ba_id, v.acc_id, v.currency, v.is_active, v.min_date, v.max_date
+    FROM gl.v_bank_acounts v
+    JOIN public.corporate_bankaccount b ON b.id = v.ba_id
+    JOIN public.corporate_owners o ON o.id = b.corporate_id
+    WHERE o.report_group = 'Трендсеттер РФ' AND v.acc_id IS NOT NULL;
     """
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(q)
@@ -182,7 +203,7 @@ def cash_revolution(acc_id, conn):
     case when x.currency = 'RUB' then 0 else 
     fx.rate - COALESCE(LAG(fx.rate) OVER (ORDER BY date), 0) end as fx_diff,
     COALESCE(LAG(b.eb) OVER (ORDER BY x.d::date), 0) as base_bb,
-    COALESCE(b.eb, 0) as base_eb          -- дни до первой операции по счёту: остаток 0
+    COALESCE(b.eb, 0) as base_eb
     FROM (
     select 
     a.acc_id,
