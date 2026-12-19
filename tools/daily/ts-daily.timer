@@ -1,0 +1,9 @@
+[Unit]
+Description=Обновление ts каждый день в 03:00 МСК
+
+[Timer]
+OnCalendar=*-*-* 03:00:00 Europe/Moscow
+Persistent=true
+
+[Install]
+WantedBy=timers.target

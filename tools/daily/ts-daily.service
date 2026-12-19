@@ -1,0 +1,8 @@
+[Unit]
+Description=Ежедневное обновление ts: продажи WB, витрины, остатки, перезапуск сайта
+After=network-online.target postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /home/daria/ts/tools/daily/daily_update.sh
+TimeoutStartSec=3h
