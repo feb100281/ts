@@ -166,9 +166,53 @@ def read_1c(p: Path) -> Info | None:
     return Info(bank, acc, None, min(st) if st else None, max(en) if en else None, "1С")
 
 
+ORIG = " (исходный, все счета)"
+
+
+def orig_target(root: Path, p: Path, accs: dict) -> Path:
+    """Место исходника с несколькими счетами: папка основного счёта, рядом с его выпиской."""
+    i = read_1c(p) or Info()
+    if i.account and not i.cur:
+        i.cur = CURRENCY.get(i.account[5:8])
+    dst = target(root, p, i, accs, p.relative_to(root))
+    dst = dst.with_name(f"{dst.stem}{ORIG}{dst.suffix}")
+    n = 2
+    while dst.exists():
+        dst = dst.with_name(f"{dst.stem.removesuffix(ORIG)}{ORIG} ({n}){dst.suffix}")
+        n += 1
+    return dst
+
+
+def move_sources(root: Path, apply: bool, log) -> int:
+    """Перенос исходников из старой папки SOURCES в папки счетов."""
+    src = root / SOURCES
+    if not src.is_dir():
+        return 0
+    accs, n = known(root), 0
+    for p in sorted(x for x in src.iterdir() if x.is_file() and not x.name.startswith(".")):
+        dst = orig_target(root, p, accs)
+        log(f"  {p.relative_to(root)}  →  {dst.relative_to(root)}   [исходный]")
+        if apply:
+            make_dirs(root, dst.parent)
+            p.rename(dst)
+        n += 1
+    if apply:
+        rest = [c for c in src.iterdir() if c.name != ".DS_Store"]
+        try:
+            if not rest:
+                for c in src.iterdir():
+                    c.unlink()
+                src.rmdir()
+        except OSError:
+            pass
+    return n
+
+
 def split_multi(root: Path, files: list[Path], apply: bool, log) -> bool:
-    """Выписка 1С с несколькими счетами → отдельный файл на каждый счёт с движением; исходник — в SOURCES."""
+    """Выписка 1С с несколькими счетами → отдельный файл на каждый счёт с движением;
+    исходник — в папку основного счёта с пометкой «исходный, все счета» (загружать не нужно)."""
     done = False
+    accs = None
     for p in files:
         if p.suffix.lower() != ".txt":
             continue
@@ -192,12 +236,10 @@ def split_multi(root: Path, files: list[Path], apply: bool, log) -> bool:
                 out = p.with_name(f"{p.stem}_{acc} ({n}).txt")
                 n += 1
             out.write_bytes(text.encode("cp1251", "replace"))
-        dst = root / SOURCES / p.name
-        n = 2
-        while dst.exists():
-            dst = (root / SOURCES / p.name).with_name(f"{p.stem} ({n}){p.suffix}")
-            n += 1
-        dst.parent.mkdir(exist_ok=True)
+        accs = accs if accs is not None else known(root)
+        dst = orig_target(root, p, accs)
+        log(f"  {p.relative_to(root)}  →  {dst.relative_to(root)}   [исходный]")
+        make_dirs(root, dst.parent)
         p.rename(dst)
         done = True
     return done
@@ -372,6 +414,7 @@ def remap(p: Path, moves: list[tuple[Path, Path]]) -> Path:
 
 
 def sort_folder(root: Path, apply: bool, log=print) -> Counter:
+    move_sources(root, apply, log)
     files = sorted(p for p in root.rglob("*") if p.is_file() and not skip(p.relative_to(root)))
     if split_multi(root, files, apply, log):         # после разбивки — заново: появились файлы по счетам
         files = sorted(p for p in root.rglob("*") if p.is_file() and not skip(p.relative_to(root)))
