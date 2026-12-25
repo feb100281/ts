@@ -91,17 +91,46 @@ def _total_row(g: pd.DataFrame, key: str, label: str = "Итого") -> list[dic
     return [t]
 
 
-def _xlsx(rows: list[dict], cols: list[dict], name: str):
-    fields = [(c["field"], c.get("headerName", c["field"])) for c in cols if c.get("field")]
-    df = pd.DataFrame(rows or [])
-    df = df.reindex(columns=[f for f, _ in fields]).rename(columns=dict(fields))
+def _xlsx(rows: list[dict], cols: list[dict], title: str, subtitle: str, name: str):
+    """Таблица в оформлении управленческого пакета: зелёная шапка, зебра, итоги, форматы чисел."""
+    from openpyxl import Workbook
+    from gear.app.daily_sales.assistant.excel import _write_table
+    from gear.management.commands import mp
+    cols = [c for c in cols if c.get("field")]
+    kinds = []
+    for c in cols:
+        vf = str((c.get("valueFormatter") or {}).get("function", ""))
+        kinds.append("pct" if "'%'" in vf else "days" if "дн" in vf else "dec" if "toFixed(2)" in vf
+                     else "date" if "reverse" in vf else "num" if c.get("type") == "rightAligned" else "text")
+    unit = {"cost_unit", "retail_price", "avg_price", "avg_check", "per_day", "days"}   # не суммируются в итоге
+    kinds = ["unit" if c["field"] in unit and k == "num" else k for c, k in zip(cols, kinds)]
+    fmt = {"pct": mp.FMT_PCT, "days": "#,##0", "dec": "#,##0.00", "num": mp.FMT_MONEY, "unit": "#,##0"}
+    data_rows = []
+    for r in rows or []:
+        out = []
+        for c, k in zip(cols, kinds):
+            v = r.get(c["field"])
+            if v is None or v == "":
+                out.append(None)
+            elif k == "date":
+                out.append(".".join(reversed(str(v)[:10].split("-"))))
+            elif k in fmt:
+                try:
+                    out.append(float(v))
+                except (TypeError, ValueError):
+                    out.append(None)
+            else:
+                out.append(str(v))
+        data_rows.append(out)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = name[:31]
+    pinned = sum(1 for c in cols if c.get("pinned") == "left") or 1
+    _write_table(ws, mp, title, subtitle, f"Строк: {len(data_rows):,}".replace(",", " "),
+                 [c.get("headerName", c["field"]) for c in cols], data_rows, totals=True, freeze_cols=pinned,
+                 col_formats={i: fmt[k] for i, k in enumerate(kinds) if k in fmt}, header_max=16)
     buf = io.BytesIO()
-    with pd.ExcelWriter(buf, engine="openpyxl") as w:
-        df.to_excel(w, index=False, sheet_name="Данные")
-        ws = w.sheets["Данные"]
-        for i, col in enumerate(df.columns, 1):
-            ws.column_dimensions[ws.cell(1, i).column_letter].width = max(10, min(45, len(str(col)) + 4))
-        ws.freeze_panes = "B2"
+    wb.save(buf)
     return dcc.send_bytes(buf.getvalue(), f"{name}.xlsx")
 
 
@@ -126,7 +155,8 @@ def register(app):
             last, latest = info["last"], info["latest"]
             status = f"Чеки по {_dt(last['data_to'], '%d.%m.%Y %H:%M')} (Ереван)"
             color = "teal"
-            sub = f"Обновлено {_dt(last['finished_at'])} МСК · пакет из 1С {_dt(last['last_package'])} МСК"
+            sub = (f"Загружено к нам {_dt(last['finished_at'])} МСК · последний обмен 1С с хранилищем "
+                   f"{_dt(last['last_package'])} МСК")
             if latest and latest.get("ok") is False:
                 color = "red"
                 sub += f" · последняя загрузка с ошибкой: {str(latest.get('message') or '')[:120]}"
@@ -330,8 +360,9 @@ def register(app):
         return (*out, charts.payments(pv, cur, gran), charts.pay_share(pv), charts.customers_monthly(cu["monthly"]))
 
     # ── поиск (в браузере) и выгрузка в Excel ───────────────────────────────
-    for gid, name in (("ao-grid-as", "Армения_ассортимент"), ("ao-grid-st", "Армения_остатки"),
-                      ("ao-grid-sel", "Армения_продавцы")):
+    titles = {"ao-grid-as": ("Ассортимент", "Армения_ассортимент"), "ao-grid-st": ("Остатки", "Армения_остатки"),
+              "ao-grid-sel": ("Продавцы", "Армения_продавцы")}
+    for gid, (title, name) in titles.items():
         app.clientside_callback(
             """function(v){ if (window.dash_ag_grid && dash_ag_grid.getApi) { try {
                 dash_ag_grid.getApi('%s').setGridOption('quickFilterText', v || ''); } catch(e){} }
@@ -339,10 +370,16 @@ def register(app):
             Output(f"{gid}-sink", "data"), Input(f"{gid}-search", "value"),
         )
 
-        def _export(n, rows, cols, _name=name):
+        def _export(n, rows, cols, dates, cur, stores, _title=title, _name=name):
             if not n:
                 return no_update
-            return _xlsx(rows, cols, _name)
+            d1, d2 = (list(dates or []) + [None, None])[:2]
+            fmt = lambda d: pd.Timestamp(d).strftime("%d.%m.%Y") if d else "…"
+            period = "текущий остаток" if _title == "Остатки" else f"{fmt(d1)} — {fmt(d2)}"
+            sub = (f"{', '.join(stores) if stores else 'Все магазины'} · {period} · суммы в {cur or 'AMD'} · "
+                   f"сформировано {pd.Timestamp.now(tz='Europe/Moscow'):%d.%m.%Y %H:%M}")
+            return _xlsx(rows, cols, f"Армения · {_title}", sub, _name)
 
         app.callback(Output(f"{gid}-dl", "data"), Input(f"{gid}-x", "n_clicks"),
-                     State(gid, "virtualRowData"), State(gid, "columnDefs"), prevent_initial_call=True)(_export)
+                     State(gid, "virtualRowData"), State(gid, "columnDefs"), State("ao-dates", "value"),
+                     State("ao-cur", "value"), State("ao-stores", "value"), prevent_initial_call=True)(_export)

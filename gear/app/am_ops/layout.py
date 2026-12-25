@@ -40,7 +40,7 @@ def panel(title: str, subtitle, graph_id: str, height: int = 340, right=None):
             dmc.Text(title, fw=700, size="sm", c=COLORS["text"]),
             subtitle if not isinstance(subtitle, str) else dmc.Text(subtitle, size="xs", c=COLORS["muted"]),
         ]),
-        right or html.Span(),
+        right if right is not None else html.Span(),
     ])
     return html.Div(style={**PANEL, "minWidth": 0}, children=[
         head, html.Div(style={"height": "8px"}),
@@ -86,7 +86,7 @@ def header():
             field("Валюта", dmc.SegmentedControl(id="ao-cur", value="AMD", size="sm",
                                                  data=[{"label": "AMD", "value": "AMD"},
                                                        {"label": "RUB", "value": "RUB"}])),
-            field("Наименования", dmc.SegmentedControl(id="ao-lang", value="hy", size="sm", persistence=True,
+            field("Наименования", dmc.SegmentedControl(id="ao-lang", value="ru", size="sm", persistence="ru",
                                                        data=[{"label": "Арм", "value": "hy"},
                                                              {"label": "Рус", "value": "ru"}])),
         ]),
