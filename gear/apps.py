@@ -18,7 +18,11 @@ class GearConfig(AppConfig):
             from .app.manpack import app as manpack_app
             from .app.retail_sales import app as retail_sales_app
             from .app.payroll import app as payroll_app
-            from .app.am_ops import app as am_ops_app
+            try:                    # ошибка нового дашборда не должна ронять сайт и manage.py
+                from .app.am_ops import app as am_ops_app  # noqa: F401
+            except Exception:
+                import logging
+                logging.getLogger(__name__).exception("am_ops_app не загружен")
             
             
   

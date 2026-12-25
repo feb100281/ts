@@ -16,9 +16,9 @@ KGRID = {"display": "grid", "gridTemplateColumns": "repeat(auto-fit, minmax(190p
 DIM_DATA = [{"value": k, "label": v} for k, v in DIMS]
 
 
-def caps(text: str, **kw):
-    return dmc.Text(text, size="xs", fw=600, c=COLORS["muted"], tt="uppercase", style={"letterSpacing": ".05em"},
-                    **kw)
+def caps(text: str, style: dict | None = None, **kw):
+    return dmc.Text(text, size="xs", fw=600, c=COLORS["muted"], tt="uppercase",
+                    style={"letterSpacing": ".05em", **(style or {})}, **kw)
 
 
 def kpi(pid: str, title: str, icon: str, accent: str):
