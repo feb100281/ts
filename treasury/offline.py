@@ -19,6 +19,7 @@ OPS = "Операции"
 SPL = "Сплиты"
 NEW = "Новые договоры"
 CND = "Условия"
+GRP = "По контрагентам"
 LST = "Списки"
 VAT_DEFAULT = "by_payment"
 VAT_LABELS = {"by_payment": "По назначению платежа (Cash Based)", "included": "НДС включён",
@@ -97,7 +98,7 @@ def _date(v):
 
 def gather(owner_id: int) -> dict:
     from django.db.models import Count, Q
-    from contracts.models import AccuralFn, Conditions, Contracts, ContractsTitle
+    from contracts.models import AccuralFn, CfItemAuto, Conditions, Contracts, ContractsTitle
     from corporate.models import COA, CfItems, Owners
     from treasury.models import CfData
 
@@ -168,8 +169,49 @@ def gather(owner_id: int) -> dict:
     # договоры без условий — для листа «Условия»
     with_cond = set(Conditions.objects.filter(contract__owner_id=owner_id).values_list("contract_id", flat=True))
     no_cond = [c for c in contracts if c["id"] not in with_cond]
+
+    # контрагент × направление: один договор на контрагента сразу для всех его операций
+    groups = {}
+    for o in ops:
+        key = f"cp:{o['cp_id']}" if o["cp_id"] else (f"inn:{o['tax_id']}" if o["tax_id"] else None)
+        if key is None:
+            continue
+        d = "Приход" if o["dt"] else "Расход"
+        g = groups.setdefault((key, d), dict(key=key, dir=d, cp_id=o["cp_id"], cp=o["cp"], tax_id=o["tax_id"], n=0,
+                                             s=Decimal(0), sample=o["temp"]))
+        g["n"] += 1
+        g["s"] += (o["dt"] or o["cr"] or 0)
+    # подсказка-шаблон: договор с этим контрагентом у другой компании группы
+    tpl = {}
+    ids = {g["cp_id"] for g in groups.values() if g["cp_id"]}
+    for c in (Contracts.objects.filter(cp_id__in=ids).exclude(owner_id=owner_id)
+              .select_related("title", "bs", "pl", "subconto_pl", "owner").order_by("-id")):
+        if c.cp_id in tpl:
+            continue
+        a = CfItemAuto.objects.filter(contract=c).select_related("defaultcfdt", "defaultcfcr").first()
+        tpl[c.cp_id] = dict(owner=c.owner.name, title=c.title.title,
+                            st=f"{c.bs.code} {c.bs.name}" if c.bs_id else "",
+                            pl=f"{c.pl.code} {c.pl.name}" if c.pl_id else "",
+                            sub=cf_label(c.subconto_pl.code, c.subconto_pl.name) if c.subconto_pl_id else "",
+                            cf_cr=cf_label(a.defaultcfcr.code, a.defaultcfcr.name) if a and a.defaultcfcr_id else "",
+                            cf_dt=cf_label(a.defaultcfdt.code, a.defaultcfdt.name) if a and a.defaultcfdt_id else "")
+    cp_tax = {x["id"]: x["tax_id"] for x in cps}
+    grp_rows = []
+    for (key, d), g in sorted(groups.items(), key=lambda kv: (-kv[1]["n"], kv[1]["cp"])):
+        t = tpl.get(g["cp_id"]) or {}
+        cf = t.get("cf_cr" if d == "Расход" else "cf_dt", "")
+        if not cf and g["cp_id"] and other.get((g["cp_id"], d == "Приход")):
+            c_id, _n = other[(g["cp_id"], d == "Приход")].most_common(1)[0]
+            cf = cf_name.get(c_id, "")
+        label = (cp_label(dict(id=g["cp_id"], name=g["cp"], tax_id=cp_tax.get(g["cp_id"], g["tax_id"])))
+                 if g["cp_id"] else new_cp_label(dict(tax_id=g["tax_id"], name=g["cp"] or g["tax_id"])))
+        grp_rows.append(dict(key=key, label=label, dir=d, n=g["n"], s=g["s"], sample=g["sample"],
+                             tip=(f"Как у {t['owner']}: {t['title']}" if t else ""),
+                             create="да" if cf else "", title=t.get("title") or ("Договор" if "Договор" in titles else ""),
+                             cf=cf, st=t.get("st") or next((f"{c} {n}" for c, n in coa if c == ST_DEFAULT), ""),
+                             pl=t.get("pl", ""), sub=t.get("sub", "")))
     return dict(owner=owner.name, owner_id=owner_id, ops=ops, contracts=contracts, cfitems=cfitems, coa=coa,
-                titles=titles, fns=fns, cps=cps, new_cps=new_cps, no_cond=no_cond, made=datetime.now())
+                titles=titles, fns=fns, cps=cps, new_cps=new_cps, no_cond=no_cond, groups=grp_rows, made=datetime.now())
 
 
 def default_fn(title: str, fns: list[str]) -> str:
@@ -260,8 +302,41 @@ def build(p: dict) -> bytes:
     ws.column_dimensions["M"].hidden = ws.column_dimensions["N"].hidden = True
     ws.auto_filter.ref = f"A1:L{max(n, 2)}"
 
+    # По контрагентам
+    ws = wb.create_sheet(GRP, 1)
+    header(ws, ["_key", "Контрагент", "Направление", "Операций", "Сумма", "Пример назначения", "Шаблон",
+                "СОЗДАТЬ ДОГОВОР", "Тип договора", "Номер", "Статья CF", "Счёт ST", "Счёт PL", "Субконто PL",
+                "Функция начислений", "Режим НДС"],
+           [4, 40, 11, 10, 16, 50, 30, 12, 22, 12, 36, 28, 28, 34, 22, 28], inputs=tuple(range(8, 17)))
+    for g in p.get("groups", []):
+        ws.append([g["key"], g["label"], g["dir"], g["n"], float(g["s"]), g["sample"], g["tip"], g["create"],
+                   g["title"], None, g["cf"], g["st"], g["pl"], g["sub"], None, None])
+    n = ws.max_row
+    for r in range(2, n + 1):
+        ws.cell(r, 5).number_format = "#,##0.00"
+        ws.cell(r, 6).alignment = wrap
+        for c in range(8, 17):
+            ws.cell(r, c).fill = in_fill
+    if n >= 2:
+        dv(ws, rng("H", 2), f"H2:H{n}")
+        dv(ws, rng("D", len(p["titles"])), f"I2:I{n}")
+        dv(ws, rng("A", len(cf_list)), f"K2:K{n}")
+        dv(ws, rng("C", len(p["coa"])), f"L2:M{n}")
+        dv(ws, rng("A", len(cf_list)), f"N2:N{n}")
+        dv(ws, rng("F", len(p["fns"])), f"O2:O{n}")
+        dv(ws, rng("G", len(VAT_LABELS)), f"P2:P{n}")
+    ws.column_dimensions["A"].hidden = True
+    ws.auto_filter.ref = f"A1:P{max(n, 2)}"
+    ws["R1"] = ("Быстрый путь: «да» — при загрузке создаётся один договор на контрагента (с условиями Cash Base и "
+                "НДС по назначению) и ставится всем его неразнесённым операциям; статья — по направлению. "
+                "Строки «Операции», где договор выбран вручную, важнее. Если у контрагента обе строки "
+                "(расход и приход) — договор один, статьи для расхода и прихода свои. "
+                "«Шаблон» — так этот контрагент оформлен у другой компании, поля уже заполнены по нему.")
+    ws["R1"].alignment = wrap
+    ws.column_dimensions["R"].width = 60
+
     # Сплиты
-    ws = wb.create_sheet(SPL, 1)
+    ws = wb.create_sheet(SPL, 2)
     header(ws, ["id операции", "Приход", "Расход", "ДОГОВОР", "СТАТЬЯ CF", "Назначение строки"],
            [12, 14, 14, 46, 40, 40], inputs=(1, 2, 3, 4, 5, 6))
     for r in range(2, 202):
@@ -274,7 +349,7 @@ def build(p: dict) -> bytes:
     ws.column_dimensions["H"].width = 50
 
     # Новые договоры
-    ws = wb.create_sheet(NEW, 2)
+    ws = wb.create_sheet(NEW, 3)
     header(ws, ["Код", "КОНТРАГЕНТ", "ТИП ДОГОВОРА", "Номер", "Дата (дд.мм.гггг)", "Статья CF для расхода (Кт)",
                 "Статья CF для прихода (Дт)", "Счёт ST", "Счёт PL", "Субконто PL", "Функция начислений", "Режим НДС"],
            [6, 40, 24, 14, 14, 36, 36, 30, 30, 36, 24, 30], inputs=tuple(range(2, 13)))
@@ -299,7 +374,7 @@ def build(p: dict) -> bytes:
     ws.column_dimensions["N"].width = 60
 
     # Условия
-    ws = wb.create_sheet(CND, 3)
+    ws = wb.create_sheet(CND, 4)
     header(ws, ["id договора", "Договор", "Функция начислений", "Режим НДС", "СОЗДАТЬ УСЛОВИЕ"],
            [11, 60, 26, 32, 16], inputs=(3, 4, 5))
     for c in p["no_cond"]:
@@ -352,6 +427,15 @@ def parse(data: bytes) -> dict:
                                number=str(r[3] or "").strip() or None, date=_date(r[4]), cf_cr=_code(r[5]),
                                cf_dt=_code(r[6]), st=_code(r[7]), pl=_code(r[8]), sub_pl=_code(r[9]),
                                fn=str(r[10] or "").strip(), vat=str(r[11] or "").strip()))
+    out["groups"] = []
+    if GRP in wb.sheetnames:
+        for r in wb[GRP].iter_rows(min_row=2, values_only=True):
+            if not r or not r[0] or str(r[7] or "").strip().lower() != "да":
+                continue
+            out["groups"].append(dict(key=str(r[0]), label=str(r[1] or ""), dir=str(r[2] or ""),
+                                      title=str(r[8] or "").strip(), number=str(r[9] or "").strip() or None,
+                                      cf=_code(r[10]), st=_code(r[11]), pl=_code(r[12]), sub_pl=_code(r[13]),
+                                      fn=str(r[14] or "").strip(), vat=str(r[15] or "").strip()))
     for r in wb[CND].iter_rows(min_row=2, values_only=True):
         if not r or not r[0]:
             continue
@@ -366,6 +450,7 @@ def parse(data: bytes) -> dict:
 def apply(p: dict, owner_id: int) -> dict:
     """Создаёт договоры и условия, проставляет договоры, статьи и сплиты. Всё или ничего."""
     from django.db import transaction
+    from django.db.models import Q
     from contracts.models import AccuralFn, CfItemAuto, Conditions, Contracts, ContractsTitle
     from corporate.models import COA, CfItems
     from counterparties.models import Counterparty
@@ -469,6 +554,48 @@ def apply(p: dict, owner_id: int) -> dict:
             row.manual = True
             row.save(update_fields=["contract", "cfitem", "cp_final", "manual"])
             rep["ops"] += 1
+
+        # «По контрагентам»: один договор на контрагента и всем его неразнесённым операциям
+        by_key = defaultdict(list)
+        for g in p.get("groups", []):
+            by_key[g["key"]].append(g)
+        for key, rows in by_key.items():
+            first = next((g for g in rows if g["dir"] == "Расход"), rows[0])
+            kind, val = key.split(":", 1)
+            if kind == "cp":
+                cp = Counterparty.objects.filter(pk=int(val)).first()
+            else:
+                nm = (_new_cp(first["label"]) or (val, val))[1]
+                cp, made = Counterparty.objects.get_or_create(tax_id=val, defaults={"name": nm})
+                if made:
+                    rep["cps"] += 1
+                CfData.objects.filter(owner_id=owner_id, tax_id=val, cp__isnull=True).update(cp=cp)
+            title = ContractsTitle.objects.filter(title=first["title"]).first()
+            if not cp or not title:
+                rep["errors"].append(f"«{GRP}», {first['label']}: нет контрагента или типа договора — пропущено")
+                continue
+            cf_dir = {g["dir"]: cf_by_code.get(g["cf"]) for g in rows if g["cf"]}
+            c = Contracts.objects.create(
+                title=title, number=first["number"], date=None, owner_id=owner_id, cp=cp,
+                bs=coa_by_code.get(first["st"] or ST_DEFAULT), pl=coa_by_code.get(first["pl"]) if first["pl"] else None,
+                subconto_pl=cf_by_code.get(first["sub_pl"]) if first["sub_pl"] else None)
+            if cf_dir:
+                CfItemAuto.objects.create(contract=c, defaultcfcr=cf_dir.get("Расход"), defaultcfdt=cf_dir.get("Приход"))
+            cond(c, first["fn"], first["vat"], first["title"])
+            rep["contracts"] += 1
+            rep["conds"] += 1
+            own.add(c.id)
+            q = (CfData.objects.filter(owner_id=owner_id, contract__isnull=True, manual=False, splits__isnull=True)
+                 .filter(Q(cp=cp) | Q(cp_final=cp)).exclude(id__in=split_ids))
+            for row in q.select_for_update():
+                cf = cf_dir.get("Приход" if row.dt else "Расход")
+                row.contract_id, row.manual = c.id, True
+                if not row.cp_final_id:
+                    row.cp_final_id = cp.id
+                if cf and not row.cfitem_id:
+                    row.cfitem_id = cf.id
+                row.save(update_fields=["contract", "cfitem", "cp_final", "manual"])
+                rep["ops"] += 1
 
         by_op = defaultdict(list)
         for s in p["splits"]:
