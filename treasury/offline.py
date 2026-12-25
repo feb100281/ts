@@ -37,21 +37,27 @@ def cf_label(code, name):
 
 def contract_label(c) -> str:
     num = c["number"] or "без номера"
-    return f"{c['id']} · {c['cp']} · {c['title']} № {num}"[:250]
+    return f"{c['cp']} · {c['title']} № {num} (id {c['id']})"[:250]
 
 
 def cp_label(cp) -> str:
-    return f"{cp['id']} · {cp['name']} · ИНН {cp['tax_id']}"[:250]
+    return f"{cp['name']} · ИНН {cp['tax_id']}"[:250]
 
 
 def new_cp_label(cp) -> str:
-    return f"ИНН {cp['tax_id']} · {cp['name']} · новый"[:250]
+    return f"{cp['name']} · ИНН {cp['tax_id']} · новый"[:250]
+
+
+def _cp(v):
+    """«Имя · ИНН 7701…[ · новый]» → (ИНН, имя, новый?)."""
+    s = str(v or "").strip()
+    m = re.match(r"(?:N\d+\s*·\s*)?(.*?)\s*·\s*ИНН\s+(\S+?)(\s*·\s*новый)?\s*$", s)
+    return (m.group(2), m.group(1), bool(m.group(3))) if m else None
 
 
 def _new_cp(v):
-    """«ИНН 7701… · Имя · новый» → (ИНН, имя) для контрагента, которого ещё нет в справочнике."""
-    m = re.match(r"\s*ИНН\s+(\S+)\s*·\s*(.*?)\s*·\s*новый\s*$", str(v or ""))
-    return (m.group(1), m.group(2)) if m else None
+    x = _cp(v)
+    return (x[0], x[1]) if x else None
 
 
 def _code(v) -> str | None:
@@ -67,6 +73,9 @@ def _ref(v):
     m = re.match(r"(N\d+)\b", s)
     if m:
         return m.group(1)
+    m = re.search(r"\(id (\d+)\)\s*$", s)
+    if m:
+        return int(m.group(1))
     m = re.match(r"(\d+)\b", s)
     return int(m.group(1)) if m else None
 
@@ -423,7 +432,7 @@ def parse(data: bytes) -> dict:
     for r in wb[NEW].iter_rows(min_row=2, values_only=True):
         if not r or not r[1]:
             continue
-        out["new"].append(dict(key=str(r[0]), cp=_ref(r[1]), cp_new=_new_cp(r[1]), title=str(r[2] or "").strip(),
+        out["new"].append(dict(key=str(r[0]), cp=_cp(r[1]), title=str(r[2] or "").strip(),
                                number=str(r[3] or "").strip() or None, date=_date(r[4]), cf_cr=_code(r[5]),
                                cf_dt=_code(r[6]), st=_code(r[7]), pl=_code(r[8]), sub_pl=_code(r[9]),
                                fn=str(r[10] or "").strip(), vat=str(r[11] or "").strip()))
@@ -481,12 +490,14 @@ def apply(p: dict, owner_id: int) -> dict:
         new_ids = {}
         for n in p["new"]:
             where = f"«{NEW}», {n['key']}"
-            cp = Counterparty.objects.filter(pk=n["cp"]).first() if isinstance(n["cp"], int) else None
-            if cp is None and n.get("cp_new"):
-                tax, nm = n["cp_new"]
-                cp, made = Counterparty.objects.get_or_create(tax_id=tax, defaults={"name": nm})
-                if made:
+            cp = None
+            if n["cp"]:
+                tax, nm, is_new = n["cp"]
+                cp = Counterparty.objects.filter(tax_id=tax).first()
+                if cp is None and is_new:
+                    cp = Counterparty.objects.create(tax_id=tax, name=nm)
                     rep["cps"] += 1
+                if cp is not None:
                     CfData.objects.filter(owner_id=owner_id, tax_id=tax, cp__isnull=True).update(cp=cp)
             title = ContractsTitle.objects.filter(title=n["title"]).first()
             if not cp or not title:
