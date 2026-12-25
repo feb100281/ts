@@ -191,7 +191,7 @@ def prepare_stock(st: pd.DataFrame, stores, slicers: dict, cur: str) -> pd.DataF
     x = st.loc[_mask(st, stores, slicers)]
     k = 1.0 if cur == "AMD" else x["rate_rub"].to_numpy()
     on = x["on_hand"].clip(lower=0)
-    return x.assign(stock_cost=on * x["cost_unit"].fillna(0) * k,
+    return x.assign(cost_unit=x["cost_unit"] * k, stock_cost=on * x["cost_unit"].fillna(0) * k,
                     stock_retail=on * x["retail_price"].fillna(0) * k,
                     rev_90c=x["rev_90"] / (1 + VAT) * k)
 
@@ -394,6 +394,7 @@ def stock_by_article(st: pd.DataFrame) -> pd.DataFrame:
         sizes=("size", "nunique")).reset_index()
     daily = g["sold_28"] / 28.0
     g["cover"] = (g["on_hand"].clip(lower=0) / daily).where(daily > 0)
+    g["cost_unit"] = (g["stock_cost"] / g["on_hand"]).where(g["on_hand"] > 0, g["cost_unit"])   # средняя по размерам
     g["status"] = stock_status(g["on_hand"], g["sold_28"], g["sold_90"], g["cover"].fillna(np.inf))
     g["size"] = g["sizes"].map(lambda n: f"{n} разм." if n > 1 else "")
     return g
@@ -411,3 +412,135 @@ def stock_kpis(st: pd.DataFrame) -> dict:
         "dead_cost": st.loc[st["status"] == "dead", "stock_cost"].sum(),
         "no_cost": int(((st["on_hand"] > 0) & st["cost_unit"].isna()).sum()),
     }
+
+
+# ── сводка: последний день, неделя, месяц ──────────────────────────────────
+
+def by_month(x: pd.DataFrame) -> pd.DataFrame:
+    if x.empty:
+        return pd.DataFrame(columns=["month", "rev", "profit", "margin", "checks", "avg_check", "disc_pct",
+                                     "ret_pct", "qty", "upt", "days"])
+    s = x[x["is_sale"]]
+    g = x.groupby("month").agg(rev=("rev", "sum"), profit=("profit", "sum"), sale=("sale", "sum"),
+                               ret=("ret", "sum"), disc=("disc", "sum"), qty=("q", "sum"), days=("d", "nunique"))
+    c = s.groupby("month").agg(checks=("doc_number", "nunique"), gross=("gross_vat", "sum"),
+                               list_vat=("list_vat", "sum"), units=("qty", "sum"))
+    g = g.join(c).reset_index().fillna({"checks": 0, "gross": 0.0, "list_vat": 0.0, "units": 0.0})
+    g["margin"] = (g["profit"] / g["rev"] * 100).where(g["rev"] != 0)
+    g["avg_check"] = (g["gross"] / g["checks"]).where(g["checks"] > 0)
+    g["upt"] = (g["units"] / g["checks"]).where(g["checks"] > 0)
+    g["disc_pct"] = (g["disc"] / g["list_vat"] * 100).where(g["list_vat"] != 0)
+    g["ret_pct"] = (g["ret"] / g["sale"] * 100).where(g["sale"] != 0)
+    g["per_day"] = (g["rev"] / g["days"]).where(g["days"] > 0)
+    g["mom"] = g["rev"].pct_change() * 100
+    return g
+
+
+def leaders(x: pd.DataFrame, col: str, n: int = 3) -> list[tuple[str, float]]:
+    g = x.groupby(col)["rev"].sum()
+    g = g[g.index != ""].sort_values(ascending=False)
+    tot = x["rev"].sum()
+    return [(k, v / tot * 100 if tot else 0.0) for k, v in g.head(n).items()]
+
+
+def block(x: pd.DataFrame) -> dict:
+    k = kpis(x)
+    k["brands"] = leaders(x, "brand")
+    k["tgs"] = leaders(x, "tg")
+    k["days"] = x["d"].nunique()
+    return k
+
+
+def _slice(x: pd.DataFrame, a, b) -> pd.DataFrame:
+    return x[(x["d"] >= a) & (x["d"] <= b)]
+
+
+def summary(x: pd.DataFrame) -> dict:
+    """Последний день с продажами, последняя полная неделя и месяц с начала — со сравнениями."""
+    if x.empty:
+        return {}
+    last = x["d"].max()
+    out = {"last": last}
+    day = _slice(x, last, last)
+    prev_same = [_slice(x, last - pd.Timedelta(days=7 * i), last - pd.Timedelta(days=7 * i)) for i in range(1, 5)]
+    out["day"] = block(day)
+    out["day_prev"] = block(prev_same[0])
+    revs = [p["rev"].sum() for p in prev_same if not p.empty]
+    out["day_avg4"] = sum(revs) / len(revs) if revs else None
+    # неделя: последняя завершённая пн–вс (если последний день — воскресенье, то эта)
+    wk_end = last if last.weekday() == 6 else last - pd.Timedelta(days=last.weekday() + 1)
+    wk_start = wk_end - pd.Timedelta(days=6)
+    out["week_range"] = (wk_start, wk_end)
+    out["week"] = block(_slice(x, wk_start, wk_end))
+    out["week_prev"] = block(_slice(x, wk_start - pd.Timedelta(days=7), wk_end - pd.Timedelta(days=7)))
+    # месяц с начала по последний день и те же дни прошлого месяца
+    m_start = last.replace(day=1)
+    pm_start = (m_start - pd.Timedelta(days=1)).replace(day=1)
+    pm_end = min(pm_start + pd.Timedelta(days=last.day - 1), m_start - pd.Timedelta(days=1))
+    out["month_range"] = (m_start, last)
+    out["month"] = block(_slice(x, m_start, last))
+    out["month_prev"] = block(_slice(x, pm_start, pm_end))
+    out["month_prev_range"] = (pm_start, pm_end)
+    return out
+
+
+# ── таблицы с подгрузкой страниц на сервере (infinite row model AG Grid) ──
+
+def apply_request(df: pd.DataFrame, req: dict | None, search: str | None, search_cols: list[str]) -> pd.DataFrame:
+    """Поиск, фильтры колонок и сортировка из запроса AG Grid — на сервере, по всей таблице."""
+    x = df
+    if search:
+        s = search.strip().lower()
+        hit = np.zeros(len(x), dtype=bool)
+        for c in search_cols:
+            if c in x:
+                hit |= x[c].astype(str).str.lower().str.contains(s, regex=False).to_numpy()
+        x = x[hit]
+    for col, f in ((req or {}).get("filterModel") or {}).items():
+        if col not in x:
+            continue
+        conds = f.get("conditions") or [f]
+        masks = []
+        for c in conds:
+            t, v = c.get("type"), c.get("filter")
+            if c.get("filterType") == "number":
+                s = pd.to_numeric(x[col], errors="coerce")
+                if v is None:
+                    continue
+                v = float(v)
+                masks.append({"equals": s == v, "notEqual": s != v, "greaterThan": s > v,
+                              "greaterThanOrEqual": s >= v, "lessThan": s < v, "lessThanOrEqual": s <= v,
+                              "inRange": (s >= v) & (s <= float(c.get("filterTo") or v))}.get(t, s == s))
+            else:
+                s = x[col].astype(str).str.lower()
+                v = str(v or "").lower()
+                masks.append({"contains": s.str.contains(v, regex=False), "notContains": ~s.str.contains(v, regex=False),
+                              "equals": s == v, "notEqual": s != v, "startsWith": s.str.startswith(v),
+                              "endsWith": s.str.endswith(v)}.get(t, s.str.contains(v, regex=False)))
+        if masks:
+            m = masks[0]
+            for mm in masks[1:]:
+                m = (m | mm) if f.get("operator") == "OR" else (m & mm)
+            x = x[m.to_numpy()]
+    sort = (req or {}).get("sortModel") or []
+    if sort:
+        cols = [s["colId"] for s in sort if s.get("colId") in x]
+        if cols:
+            x = x.sort_values(cols, ascending=[s.get("sort") != "desc" for s in sort if s.get("colId") in x],
+                              na_position="last", kind="stable")
+    return x
+
+
+def page(df: pd.DataFrame, req: dict | None) -> tuple[pd.DataFrame, int]:
+    a = int((req or {}).get("startRow") or 0)
+    b = int((req or {}).get("endRow") or a + 100)
+    return df.iloc[a:b], len(df)
+
+
+def weeks_table(x: pd.DataFrame, weeks) -> pd.DataFrame:
+    """Те же показатели, что по месяцам, — по неделям пн–вс, новые сверху."""
+    w = x.assign(month=x["week"])
+    g = by_month(w)
+    g = g[g["month"].isin(list(weeks))].iloc[::-1]
+    g["label"] = [f"{a:%d.%m}–{(a + pd.Timedelta(days=6)):%d.%m.%Y}" for a in g["month"]]
+    return g.drop(columns=["month"])

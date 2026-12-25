@@ -202,13 +202,16 @@ def seller_cols(cur: str) -> list[dict]:
     ]
 
 
-def grid(gid: str, cols: list[dict], height: int = 560):
+def grid(gid: str, cols: list[dict], height: int = 560, server: bool = False):
+    paging = ({"rowModelType": "infinite", "cacheBlockSize": 100, "maxBlocksInCache": 50,
+               "infiniteInitialRowCount": 0, "pagination": True, "paginationPageSize": 100}
+              if server else {"pagination": True, "paginationPageSize": 100,
+                              "paginationPageSizeSelector": [50, 100, 500, 1000]})
     return dag.AgGrid(
-        id=gid, rowData=[], columnDefs=cols,
+        id=gid, columnDefs=cols, **({"rowModelType": "infinite"} if server else {"rowData": []}),
         defaultColDef={"sortable": True, "resizable": True, "filter": True, "floatingFilter": True, "minWidth": 90,
                        "wrapHeaderText": True, "autoHeaderHeight": True},
-        dashGridOptions={"pagination": True, "paginationPageSize": 100,
-                         "paginationPageSizeSelector": [50, 100, 500, 1000], "animateRows": False,
+        dashGridOptions={**{k: v for k, v in paging.items() if k != "rowModelType"}, "animateRows": False,
                          "enableCellTextSelection": True, "ensureDomOrder": True, "rowHeight": 34,
                          "headerHeight": 40, "floatingFiltersHeight": 34, "tooltipShowDelay": 300,
                          "pinnedBottomRowData": []},
@@ -225,7 +228,7 @@ def grid(gid: str, cols: list[dict], height: int = 560):
     )
 
 
-def grid_panel(title: str, hint: str, gid: str, cols, controls=None, height: int = 560):
+def grid_panel(title: str, hint: str, gid: str, cols, controls=None, height: int = 560, server: bool = False):
     sid, xid = f"{gid}-search", f"{gid}-x"
     return html.Div(style=PANEL, children=[
         dmc.Group(justify="space-between", align="flex-end", mb=10, children=[
@@ -239,10 +242,67 @@ def grid_panel(title: str, hint: str, gid: str, cols, controls=None, height: int
                            leftSection=DashIconify(icon="solar:download-minimalistic-linear", width=14)),
             ]),
         ]),
-        grid(gid, cols, height),
+        grid(gid, cols, height, server),
         dcc.Download(id=f"{gid}-dl"),
         dcc.Store(id=f"{gid}-sink"),
+        dcc.Store(id=f"{gid}-params"),
     ])
+
+
+def tab_summary():
+    small = {"pagination": False, "animateRows": False, "rowHeight": 32, "headerHeight": 38,
+             "enableCellTextSelection": True}
+    style = {"width": "100%", "--ag-font-family": FONT, "--ag-font-size": "12.5px",
+             "--ag-header-background-color": COLORS["accent_bg"], "--ag-header-foreground-color": COLORS["dark"],
+             "--ag-odd-row-background-color": "#F7F9F8", "--ag-wrapper-border-radius": "0px",
+             "--ag-border-color": COLORS["border"], "--ag-row-border-color": COLORS["grid"]}
+
+    def table(gid, height):
+        return dag.AgGrid(id=gid, rowData=[], columnDefs=period_cols("Месяц", "AMD"),
+                          defaultColDef={"sortable": False, "resizable": True, "minWidth": 90,
+                                         "wrapHeaderText": True, "autoHeaderHeight": True},
+                          dashGridOptions=small, className="ag-theme-quartz", style={**style, "height": f"{height}px"})
+    return html.Div(style={"marginTop": "14px"}, children=[
+        dmc.Text(id="ao-sum-head", children=" ", size="xs", c=COLORS["muted"], mb=8),
+        html.Div(id="ao-sum-cards", style={"display": "grid", "gap": "12px", "marginBottom": "12px",
+                                           "gridTemplateColumns": "repeat(auto-fit, minmax(340px, 1fr))"}),
+        html.Div(style=GRID2, children=[
+            panel("По месяцам", "Последние 12 месяцев; над столбцом — выручка; светлый — текущий месяц (неполный)",
+                  "ao-sum-months", 340),
+            panel("По неделям", "Последние 12 недель (пн–вс); светлая — текущая неполная", "ao-sum-weeks", 340),
+        ]),
+        html.Div(style={**PANEL, "marginBottom": "12px"}, children=[
+            dmc.Text("Сравнение месяцев", fw=700, size="sm"),
+            dmc.Text("Последние 6 месяцев; текущий — с 1-го числа по последний день с продажами", size="xs",
+                     c=COLORS["muted"], mb=8),
+            table("ao-sum-mtab", 260),
+        ]),
+        html.Div(style=PANEL, children=[
+            dmc.Text("Сравнение недель", fw=700, size="sm"),
+            dmc.Text("Последние 8 недель (пн–вс)", size="xs", c=COLORS["muted"], mb=8),
+            table("ao-sum-wtab", 330),
+        ]),
+    ])
+
+
+def period_cols(first: str, cur: str) -> list[dict]:
+    return [
+        {"field": "label", "headerName": first, "pinned": "left", "minWidth": 150, "cellStyle": {"fontWeight": 600}},
+        m("rev", "Выручка без НДС", cur, minWidth=130, cellStyle={"fontWeight": 600}),
+        {"field": "mom", "headerName": "К пред. периоду", "valueFormatter": PCT, **NUM, "minWidth": 100,
+         "cellStyle": {"styleConditions": [
+             {"condition": "params.value != null && params.value < 0", "style": {"color": COLORS["returns"]}},
+             {"condition": "params.value != null && params.value > 0", "style": {"color": COLORS["accent"]}}]}},
+        m("per_day", "В день", cur),
+        m("checks", "Чеков"),
+        m("avg_check", "Средний чек с НДС", cur, minWidth=120),
+        {"field": "upt", "headerName": "Шт в чеке", "valueFormatter": DEC2, **NUM, "minWidth": 85},
+        {"field": "margin", "headerName": "Маржа, %", "valueFormatter": PCT, **NUM, "minWidth": 85,
+         "cellStyle": MARGIN_STYLE},
+        {"field": "disc_pct", "headerName": "Скидка, %", "valueFormatter": PCT, **NUM, "minWidth": 85},
+        {"field": "ret_pct", "headerName": "Возвраты, %", "valueFormatter": PCT, **NUM, "minWidth": 90},
+        m("qty", "Продано, шт"),
+    ]
 
 
 def tab_overview():
@@ -253,7 +313,8 @@ def tab_overview():
             ("ao-k-disc", "Скидки", "solar:tag-linear", "#7C5CA8"),
             ("ao-k-ret", "Возвраты", "solar:undo-left-round-linear", COLORS["returns"])]
     gran = dmc.SegmentedControl(id="ao-gran", value="day", size="xs",
-                                data=[{"label": "Дни", "value": "day"}, {"label": "Недели", "value": "week"}])
+                                data=[{"label": "Дни", "value": "day"}, {"label": "Недели", "value": "week"},
+                                      {"label": "Месяцы", "value": "month"}])
     ov_dim = dmc.Select(id="ao-ov-dim", data=DIM_DATA, value="tg", size="xs", w=170, allowDeselect=False)
     return html.Div(children=[
         html.Div(style=KGRID, children=[kpi(*k) for k in kpis]),
@@ -279,7 +340,8 @@ def tab_assort():
                   "серый длиннее зелёного — товара больше, чем он продаётся", "ao-svs", 420),
         ]),
         grid_panel("Ассортимент", "Продажи за период, текущий остаток и на сколько дней его хватит при продажах "
-                   "последних 28 дней", "ao-grid-as", assort_cols("dim", "brand", "AMD"), controls=[lvl]),
+                   "последних 28 дней", "ao-grid-as", assort_cols("dim", "brand", "AMD"), controls=[lvl],
+                   server=True),
     ])
 
 
@@ -303,7 +365,7 @@ def tab_stock():
         ]),
         grid_panel("Остатки", "Ночной срез 1С; период на остатки не влияет, магазин и фильтры шапки — влияют. "
                    "«Заканчивается» — меньше чем на 14 дней продаж, «Залежалось» — нет продаж 90 дней",
-                   "ao-grid-st", stock_cols("AMD"), controls=[slvl, status]),
+                   "ao-grid-st", stock_cols("AMD"), controls=[slvl, status], server=True),
     ])
 
 
@@ -338,8 +400,9 @@ def tab_customers():
 
 
 def build():
-    tabs = dmc.Tabs(id="ao-tabs", value="overview", color="teal", variant="outline", radius=0, mt=14, children=[
+    tabs = dmc.Tabs(id="ao-tabs", value="summary", color="teal", variant="outline", radius=0, mt=14, children=[
         dmc.TabsList(children=[
+            dmc.TabsTab("Сводка", value="summary", leftSection=DashIconify(icon="solar:clipboard-list-linear", width=16)),
             dmc.TabsTab("Обзор", value="overview", leftSection=DashIconify(icon="solar:chart-2-linear", width=16)),
             dmc.TabsTab("Ассортимент", value="assort", leftSection=DashIconify(icon="solar:hanger-linear", width=16)),
             dmc.TabsTab("Остатки", value="stock", leftSection=DashIconify(icon="solar:box-linear", width=16)),
@@ -348,6 +411,7 @@ def build():
             dmc.TabsTab("Покупатели и оплаты", value="cust",
                         leftSection=DashIconify(icon="solar:card-linear", width=16)),
         ]),
+        dmc.TabsPanel(tab_summary(), value="summary"),
         dmc.TabsPanel(tab_overview(), value="overview"),
         dmc.TabsPanel(tab_assort(), value="assort"),
         dmc.TabsPanel(tab_stock(), value="stock"),

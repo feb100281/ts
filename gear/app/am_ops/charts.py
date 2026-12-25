@@ -185,3 +185,59 @@ def customers_monthly(m: pd.DataFrame) -> go.Figure:
     fig.update_layout(barmode="stack", bargap=0.3)
     fig.update_yaxes(tickformat=",.0f")
     return fig
+
+
+def weeks_chart(w: pd.DataFrame, cur: str) -> go.Figure:
+    """По неделям: ось — даты понедельников, подписи прироста только если недель немного."""
+    if w.empty:
+        return empty()
+    colors = [COLORS["accent"] if f else COLORS["accent_soft"] for f in w["full"]]
+    end = w["week"] + pd.Timedelta(days=6)
+    labels = [f"{a:%d.%m}–{b:%d.%m.%Y}" for a, b in zip(w["week"], end)]
+    many = len(w) > 20
+    fig = go.Figure()
+    fig.add_bar(x=w["week"], y=w["rev"], name="Выручка за неделю", marker_color=colors,
+                text=[_short(v) for v in w["rev"]], textposition="outside", cliponaxis=False,
+                textangle=-90 if many else 0, textfont={"size": 9 if many else 10, "color": COLORS["muted"]},
+                customdata=list(zip(labels, w["checks"].fillna(0), w["avg_check"].fillna(0),
+                                    w["wow"].fillna(0))),
+                hovertemplate=("<b>%{customdata[0]}</b><br>Выручка: %{y:,.0f} " + cur
+                               + "<br>К прошлой неделе: %{customdata[3]:+.1f}%<br>Чеков: %{customdata[1]:,.0f}"
+                               + "<br>Средний чек: %{customdata[2]:,.0f} " + cur + "<extra></extra>"))
+    fig.add_scatter(x=w["week"], y=w["margin"], name="Маржа, %", yaxis="y2", mode="lines+markers",
+                    line={"color": COLORS["amber"], "width": 2}, marker={"size": 5},
+                    hovertemplate="Маржа: %{y:.1f}%<extra></extra>")
+    _base(fig)
+    fig.update_layout(bargap=0.25, hovermode="x", yaxis2={"overlaying": "y", "side": "right", "showgrid": False,
+                                                          "ticksuffix": "%", "rangemode": "tozero",
+                                                          "tickfont": {"color": COLORS["amber"]}})
+    fig.update_xaxes(tickformat="%d.%m.%y", nticks=12)
+    return fig
+
+
+def months_chart(m: pd.DataFrame, cur: str, height: int = 340, partial_last: bool = False) -> go.Figure:
+    if m.empty:
+        return empty(height=height)
+    x = [f"{MONTHS_RU[t.month - 1]} {t:%y}" for t in m["month"]]
+    colors = [COLORS["accent"]] * len(m)
+    if partial_last:
+        colors[-1] = COLORS["accent_soft"]
+    many = len(m) > 14
+    fig = go.Figure()
+    fig.add_bar(x=x, y=m["rev"], name="Выручка за месяц", marker_color=colors,
+                text=[_short(v) for v in m["rev"]], textposition="outside", cliponaxis=False,
+                textangle=-90 if many else 0, textfont={"size": 9 if many else 10, "color": COLORS["muted"]},
+                customdata=m[["checks", "avg_check", "disc_pct", "days", "mom"]].fillna(0).values,
+                hovertemplate=("<b>%{x}</b><br>Выручка: %{y:,.0f} " + cur
+                               + "<br>К прошлому месяцу: %{customdata[4]:+.1f}%<br>Чеков: %{customdata[0]:,.0f}"
+                               "<br>Средний чек: %{customdata[1]:,.0f} " + cur + "<br>Скидка: %{customdata[2]:.1f}%"
+                               "<br>Дней с продажами: %{customdata[3]:.0f}<extra></extra>"))
+    fig.add_scatter(x=x, y=m["margin"], name="Маржа, %", yaxis="y2", mode="lines+markers",
+                    line={"color": COLORS["amber"], "width": 2}, marker={"size": 6},
+                    hovertemplate="Маржа: %{y:.1f}%<extra></extra>")
+    _base(fig, height=height)
+    fig.update_layout(bargap=0.3, hovermode="x", yaxis2={"overlaying": "y", "side": "right", "showgrid": False,
+                                                         "ticksuffix": "%", "rangemode": "tozero",
+                                                         "tickfont": {"color": COLORS["amber"]}})
+    fig.update_xaxes(type="category")
+    return fig
