@@ -99,6 +99,15 @@
           🧩 Неразнесённые шаблоны
         </a>
 
+        <a href="{% url 'admin:treasury_cfdata_offline' %}"
+           style="
+             font-size:11px;padding:5px 8px;border-radius:8px;text-decoration:none;
+             background:rgba(47,102,86,.10);color:#2F6656;display:inline-flex;align-items:center;gap:8px;
+             border:1px solid rgba(47,102,86,.25);
+           ">
+          ✈️ Офлайн-разноска (Excel)
+        </a>
+
         <a href="{% url 'admin:treasury_cfdata_export_csv' %}?{{ request.GET.urlencode }}"
            style="
              font-size:11px;padding:5px 8px;border-radius:8px;text-decoration:none;

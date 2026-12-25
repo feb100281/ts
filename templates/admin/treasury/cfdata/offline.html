@@ -1,0 +1,46 @@
+{% extends "admin/base_site.html" %}
+
+{% block content %}
+<div style="max-width:900px;">
+  <p style="color:#475569;font-size:14px;line-height:1.5;">
+    Скачайте файл по компании, когда есть интернет: в нём все неразнесённые операции, договоры без условий
+    и выпадающие списки договоров и статей. Разносите в Excel без интернета, потом загрузите файл обратно —
+    проставятся договоры, статьи, сплиты, создадутся новые договоры и условия. Строки, которые на сайте
+    поменяли после выгрузки, не трогаются.
+  </p>
+
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:12px;">
+    <form method="get" style="border:1px solid #d9dee2;padding:16px;background:#fff;">
+      <h3 style="margin-top:0;color:#2F6656;">1. Скачать</h3>
+      <label>Компания<br>
+        <select name="owner" required style="width:100%;margin:6px 0 12px;">
+          <option value="">— выберите —</option>
+          {% for o in owners %}<option value="{{ o.id }}" {% if owner_id == o.id|stringformat:"s" %}selected{% endif %}>{{ o.name }}</option>{% endfor %}
+        </select>
+      </label>
+      <input type="hidden" name="download" value="1">
+      <button type="submit" class="button" style="background:#2F6656;color:#fff;padding:8px 14px;">⬇️ Скачать Excel</button>
+    </form>
+
+    <form method="post" enctype="multipart/form-data" style="border:1px solid #d9dee2;padding:16px;background:#fff;">
+      {% csrf_token %}
+      <h3 style="margin-top:0;color:#2F6656;">2. Загрузить заполненный</h3>
+      <input type="file" name="file" accept=".xlsx" required style="margin:6px 0 12px;">
+      <br><button type="submit" class="button" style="background:#2F6656;color:#fff;padding:8px 14px;">⬆️ Загрузить</button>
+      <p style="color:#6b7280;font-size:12px;">Компания берётся из файла. Всё загружается целиком или не загружается совсем.</p>
+    </form>
+  </div>
+
+  {% if report %}
+  <div style="border:1px solid #d9dee2;padding:16px;background:#fff;margin-top:16px;">
+    <h3 style="margin-top:0;">Результат</h3>
+    <p>Операций: <b>{{ report.ops }}</b> · строк сплитов: <b>{{ report.splits }}</b> ·
+       новых договоров: <b>{{ report.contracts }}</b> · условий: <b>{{ report.conds }}</b></p>
+    {% if report.errors %}<h4 style="color:#A33A3A;">Не загружено</h4>
+      <ul>{% for e in report.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+    {% if report.skipped %}<h4 style="color:#B45309;">Пропущено</h4>
+      <ul>{% for e in report.skipped %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
