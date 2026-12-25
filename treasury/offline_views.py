@@ -31,7 +31,8 @@ def offline_view(request):
             owner_id = owner_id or parsed["owner_id"]
             report = offline.apply(parsed, int(owner_id))
             messages.success(request, f"Загружено: операций {report['ops']}, строк сплитов {report['splits']}, "
-                                      f"новых договоров {report['contracts']}, условий {report['conds']}.")
+                                      f"новых договоров {report['contracts']}, условий {report['conds']}, "
+                                      f"новых контрагентов {report['cps']}.")
         except Exception as e:
             messages.error(request, f"Файл не загружен, ничего не изменено: {e}")
 

@@ -43,6 +43,16 @@ def cp_label(cp) -> str:
     return f"{cp['id']} · {cp['name']} · ИНН {cp['tax_id']}"[:250]
 
 
+def new_cp_label(cp) -> str:
+    return f"ИНН {cp['tax_id']} · {cp['name']} · новый"[:250]
+
+
+def _new_cp(v):
+    """«ИНН 7701… · Имя · новый» → (ИНН, имя) для контрагента, которого ещё нет в справочнике."""
+    m = re.match(r"\s*ИНН\s+(\S+)\s*·\s*(.*?)\s*·\s*новый\s*$", str(v or ""))
+    return (m.group(1), m.group(2)) if m else None
+
+
 def _code(v) -> str | None:
     m = re.match(r"\s*(\d{6})", str(v or ""))
     return m.group(1) if m else None
@@ -120,6 +130,14 @@ def gather(owner_id: int) -> dict:
     from counterparties.models import Counterparty
     cps = [dict(id=x.id, name=x.name, tax_id=x.tax_id)
            for x in Counterparty.objects.filter(id__in=cp_ids).order_by("name")]
+    # ИНН из операций, которых нет в справочнике контрагентов: их можно завести прямо в файле
+    known = set(Counterparty.objects.values_list("tax_id", flat=True))
+    unknown = {}
+    for r in ops_qs.filter(cp__isnull=True, cp_final__isnull=True).values_list("tax_id", "cp_bs_name"):
+        t, nm = (r[0] or "").strip(), (r[1] or "").strip()
+        if t and t not in known and t not in unknown:
+            unknown[t] = nm or t
+    new_cps = [dict(tax_id=t, name=nm) for t, nm in sorted(unknown.items(), key=lambda kv: kv[1])]
 
     # подсказки: как раньше разносили этого контрагента (эта компания, потом остальные)
     hist = defaultdict(Counter)
@@ -151,7 +169,7 @@ def gather(owner_id: int) -> dict:
     with_cond = set(Conditions.objects.filter(contract__owner_id=owner_id).values_list("contract_id", flat=True))
     no_cond = [c for c in contracts if c["id"] not in with_cond]
     return dict(owner=owner.name, owner_id=owner_id, ops=ops, contracts=contracts, cfitems=cfitems, coa=coa,
-                titles=titles, fns=fns, cps=cps, no_cond=no_cond, made=datetime.now())
+                titles=titles, fns=fns, cps=cps, new_cps=new_cps, no_cond=no_cond, made=datetime.now())
 
 
 def default_fn(title: str, fns: list[str]) -> str:
@@ -182,7 +200,8 @@ def build(p: dict) -> bytes:
         "A": ("Статьи CF", cf_list),
         "C": ("Счета", [f"{c} {n}" for c, n in p["coa"]]),
         "D": ("Типы договоров", p["titles"]),
-        "E": ("Контрагенты", [cp_label(x) for x in p["cps"]]),
+        "E": ("Контрагенты", [cp_label(x) for x in p["cps"]]
+              + [new_cp_label(x) for x in p.get("new_cps", [])]),
         "F": ("Функции начислений", p["fns"]),
         "G": ("Режим НДС", list(VAT_LABELS.values())),
         "H": ("Да/нет", ["да", "нет"]),
@@ -265,7 +284,7 @@ def build(p: dict) -> bytes:
         for c in range(2, 13):
             ws.cell(r, c).fill = in_fill
     last = NEW_SLOTS + 1
-    dv(ws, rng("E", len(p["cps"])), f"B2:B{last}")
+    dv(ws, rng("E", len(p["cps"]) + len(p.get("new_cps", []))), f"B2:B{last}")
     dv(ws, rng("D", len(p["titles"])), f"C2:C{last}")
     dv(ws, rng("A", len(cf_list)), f"F2:G{last}")
     dv(ws, rng("C", len(p["coa"])), f"H2:I{last}")
@@ -273,7 +292,8 @@ def build(p: dict) -> bytes:
     dv(ws, rng("F", len(p["fns"])), f"K2:K{last}")
     dv(ws, rng("G", len(VAT_LABELS)), f"L2:L{last}")
     ws["N1"] = ("Новый договор сразу появляется в списке «ДОГОВОР» на листах «Операции» и «Сплиты» как «N1 · …». "
-                f"Пустые функция и НДС = «{FN_CASH}» (для депозитов — «{FN_DEPOSIT}») и НДС по назначению платежа. "
+                f"Контрагент «ИНН … · новый» — его ещё нет в системе, он будет создан при загрузке. "
+                "Пустые функция и НДС = «{FN_CASH}» (для депозитов — «{FN_DEPOSIT}») и НДС по назначению платежа. "
                 f"Пустой счёт ST = {ST_DEFAULT}.")
     ws["N1"].alignment = wrap
     ws.column_dimensions["N"].width = 60
@@ -328,7 +348,7 @@ def parse(data: bytes) -> dict:
     for r in wb[NEW].iter_rows(min_row=2, values_only=True):
         if not r or not r[1]:
             continue
-        out["new"].append(dict(key=str(r[0]), cp=_ref(r[1]), title=str(r[2] or "").strip(),
+        out["new"].append(dict(key=str(r[0]), cp=_ref(r[1]), cp_new=_new_cp(r[1]), title=str(r[2] or "").strip(),
                                number=str(r[3] or "").strip() or None, date=_date(r[4]), cf_cr=_code(r[5]),
                                cf_dt=_code(r[6]), st=_code(r[7]), pl=_code(r[8]), sub_pl=_code(r[9]),
                                fn=str(r[10] or "").strip(), vat=str(r[11] or "").strip()))
@@ -353,7 +373,7 @@ def apply(p: dict, owner_id: int) -> dict:
 
     if p["owner_id"] != owner_id:
         raise ValueError("Файл выгружен для другой компании.")
-    rep = dict(contracts=0, conds=0, ops=0, splits=0, skipped=[], errors=[])
+    rep = dict(contracts=0, conds=0, ops=0, splits=0, cps=0, skipped=[], errors=[])
     cf_by_code = {c.code: c for c in CfItems.objects.all()}
     coa_by_code = {a.code: a for a in COA.objects.all()}
     fn_by_name = {f.name: f for f in AccuralFn.objects.all()}
@@ -377,6 +397,12 @@ def apply(p: dict, owner_id: int) -> dict:
         for n in p["new"]:
             where = f"«{NEW}», {n['key']}"
             cp = Counterparty.objects.filter(pk=n["cp"]).first() if isinstance(n["cp"], int) else None
+            if cp is None and n.get("cp_new"):
+                tax, nm = n["cp_new"]
+                cp, made = Counterparty.objects.get_or_create(tax_id=tax, defaults={"name": nm})
+                if made:
+                    rep["cps"] += 1
+                    CfData.objects.filter(owner_id=owner_id, tax_id=tax, cp__isnull=True).update(cp=cp)
             title = ContractsTitle.objects.filter(title=n["title"]).first()
             if not cp or not title:
                 rep["errors"].append(f"{where}: не выбран контрагент или тип договора — договор не создан")
