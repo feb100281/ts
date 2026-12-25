@@ -292,6 +292,8 @@ def tab_stock():
             ("ao-s-dead", "Залежалось", "solar:moon-sleep-linear", COLORS["cost"])]
     sdim = dmc.Select(id="ao-st-dim", data=DIM_DATA, value="tg", size="xs", w=170, allowDeselect=False)
     status = dmc.SegmentedControl(id="ao-st-filter", value="all", size="xs", data=STOCK_STATUS)
+    slvl = dmc.SegmentedControl(id="ao-st-lvl", value="article", size="xs", data=[
+        {"label": "Артикул", "value": "article"}, {"label": "Артикул + размер", "value": "sku"}])
     return html.Div(children=[
         html.Div(style=KGRID, children=[kpi(*k) for k in kpis]),
         html.Div(style={**GRID2, "gridTemplateColumns": "minmax(520px, 2fr) minmax(320px, 1fr)"}, children=[
@@ -301,7 +303,7 @@ def tab_stock():
         ]),
         grid_panel("Остатки", "Ночной срез 1С; период на остатки не влияет, магазин и фильтры шапки — влияют. "
                    "«Заканчивается» — меньше чем на 14 дней продаж, «Залежалось» — нет продаж 90 дней",
-                   "ao-grid-st", stock_cols("AMD"), controls=[status]),
+                   "ao-grid-st", stock_cols("AMD"), controls=[slvl, status]),
     ])
 
 

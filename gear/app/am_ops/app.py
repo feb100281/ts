@@ -4,6 +4,7 @@ from __future__ import annotations
 from django_plotly_dash import DjangoDash
 
 from .callbacks import register
+from .data import warm
 from .config import APP_NAME
 from .layout import layout
 
@@ -15,3 +16,4 @@ app = DjangoDash(
 )
 app.layout = layout
 register(app)
+warm()

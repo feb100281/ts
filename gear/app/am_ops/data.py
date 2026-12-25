@@ -20,11 +20,36 @@ STOCK_COLS = ["store", "store_type", "article", "size", "name", *DIM_COLS, "on_h
 PAY_COLS = ["d", "store", "method", "method_name", "amount", "checks", "rate_rub"]
 
 
+NUMERIC = {"qty", "gross", "amount", "disc_auto", "disc_manual", "bonus_spent", "cost", "rate_rub", "on_hand",
+           "reserved", "sold_28", "sold_90", "rev_90", "retail_price", "cost_unit", "checks"}
+
+
 def _frame(model, cols) -> pd.DataFrame:
+    """Витрина целиком одним запросом: числа сразу float8 — без Decimal на каждую ячейку."""
+    from django.db import connection
+    sel = ", ".join(f"{c}::float8 AS {c}" if c in NUMERIC else f"{c}::text AS {c}" if c == "customer_id" else c
+                    for c in cols)
     try:
-        return pd.DataFrame.from_records(list(model.objects.values_list(*cols)), columns=cols)
+        with connection.cursor() as cur:
+            cur.execute(f"SELECT {sel} FROM {connection.ops.quote_name(model._meta.db_table)}")
+            return pd.DataFrame(cur.fetchall(), columns=cols)
     except Exception:                      # витрины ещё не созданы (до первой загрузки)
         return pd.DataFrame(columns=cols)
+
+
+def warm():
+    """Загрузка витрин в память сразу при старте процесса, чтобы первый пользователь не ждал."""
+    import threading
+
+    def _run():
+        try:
+            load()
+        except Exception:
+            pass
+        finally:
+            from django.db import connection
+            connection.close()
+    threading.Thread(target=_run, daemon=True).start()
 
 
 def sync_info() -> dict | None:
@@ -93,11 +118,7 @@ def _enrich_stock(df: pd.DataFrame) -> pd.DataFrame:
     ref = df["sales_to"].max() if df["sales_to"].notna().any() else pd.Timestamp.today().normalize()
     quiet_from = df[["last_sale", "since"]].max(axis=1)
     df["quiet_days"] = (ref - quiet_from).dt.days
-    status = np.full(len(df), "ok", dtype=object)
-    status[(df["on_hand"] > 0) & (df["sold_90"] <= 0)] = "dead"
-    status[(df["on_hand"] > 0) & (df["sold_28"] > 0) & (df["cover"] < LOW_DAYS)] = "low"
-    status[(df["on_hand"] <= 0) & (df["sold_28"] > 0)] = "out"
-    df["status"] = status
+    df["status"] = stock_status(df["on_hand"], df["sold_28"], df["sold_90"], df["cover"].fillna(np.inf))
     return df
 
 
@@ -348,6 +369,31 @@ def payments(p: pd.DataFrame, gran: str) -> pd.DataFrame:
                                         if gran == "week" else p["d"].dt.to_period("M").dt.to_timestamp())
     return p.assign(t=key).pivot_table(index="t", columns="method", values="amt", aggfunc="sum",
                                        fill_value=0.0).sort_index()
+
+
+def stock_status(on_hand, sold_28, sold_90, cover) -> np.ndarray:
+    status = np.full(len(on_hand), "ok", dtype=object)
+    status[(on_hand > 0) & (sold_90 <= 0)] = "dead"
+    status[(on_hand > 0) & (sold_28 > 0) & (cover < LOW_DAYS)] = "low"
+    status[(on_hand <= 0) & (sold_28 > 0)] = "out"
+    return status
+
+
+def stock_by_article(st: pd.DataFrame) -> pd.DataFrame:
+    """Остатки по магазину и артикулу (размеры сложены) — в десятки раз меньше строк для таблицы."""
+    if st.empty:
+        return st.assign(sizes=0)
+    g = st.groupby(["store", "article"], sort=False).agg(
+        name=("name", "first"), brand=("brand", "first"), tg=("tg", "first"), collection=("collection", "first"),
+        on_hand=("on_hand", "sum"), sold_28=("sold_28", "sum"), sold_90=("sold_90", "sum"),
+        last_sale=("last_sale", "max"), quiet_days=("quiet_days", "min"), cost_unit=("cost_unit", "max"),
+        retail_price=("retail_price", "max"), stock_cost=("stock_cost", "sum"), stock_retail=("stock_retail", "sum"),
+        sizes=("size", "nunique")).reset_index()
+    daily = g["sold_28"] / 28.0
+    g["cover"] = (g["on_hand"].clip(lower=0) / daily).where(daily > 0)
+    g["status"] = stock_status(g["on_hand"], g["sold_28"], g["sold_90"], g["cover"].fillna(np.inf))
+    g["size"] = g["sizes"].map(lambda n: f"{n} разм." if n > 1 else "")
+    return g
 
 
 def stock_kpis(st: pd.DataFrame) -> dict:

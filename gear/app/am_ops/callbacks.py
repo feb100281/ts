@@ -5,6 +5,7 @@ import io
 
 import pandas as pd
 from dash import Input, Output, State, dcc, no_update
+from dash.exceptions import PreventUpdate
 
 from ..retail_sales.data import names_ru
 from . import charts, data
@@ -134,6 +135,12 @@ def _xlsx(rows: list[dict], cols: list[dict], title: str, subtitle: str, name: s
     return dcc.send_bytes(buf.getvalue(), f"{name}.xlsx")
 
 
+def _tab(current, own: str):
+    """Считаем только открытую вкладку: остальные пересчитаются, когда на них перейдут."""
+    if current is not None and current != own:
+        raise PreventUpdate
+
+
 def register(app):
     slicer_ids = [f"ao-f-{c}" for c in SLICERS]
 
@@ -200,8 +207,10 @@ def register(app):
                     Output(f"ao-k-{k}-d", "children"), Output(f"ao-k-{k}-d", "style")]
 
     @app.callback(*kpi_out, Output("ao-subtitle", "children"), Output("ao-heat", "figure"),
-                  Output("ao-top", "figure"), *common, Input("ao-lang", "value"))
+                  Output("ao-top", "figure"), *common, Input("ao-lang", "value"), Input("ao-tabs", "value"))
     def overview(*a):
+        _tab(a[-1], "overview")
+        a = a[:-1]
         lang = a[-1]
         stores, sl, d1, d2, cur = _args(*a[:-1])
         all_s = data.load()["sales"]
@@ -233,8 +242,11 @@ def register(app):
         top = _lang(data.grouped(x, ["article"]), lang)
         return (*out, subtitle, charts.heatmap(data.heat(x), cur), charts.top_articles(top, cur))
 
-    @app.callback(Output("ao-dyn", "figure"), Output("ao-dyn-sub", "children"), *common, Input("ao-gran", "value"))
+    @app.callback(Output("ao-dyn", "figure"), Output("ao-dyn-sub", "children"), *common, Input("ao-gran", "value"),
+                  Input("ao-tabs", "value"))
     def dynamics(*a):
+        _tab(a[-1], "overview")
+        a = a[:-1]
         gran = a[-1]
         x = _sales(*_args(*a[:-1]))
         if gran == "week":
@@ -242,8 +254,10 @@ def register(app):
                     "Выручка по неделям (пн–вс); над столбцом — прирост к прошлой неделе, светлые — неполные")
         return charts.days(data.by_day(x), a[2] or "AMD"), "Выручка за день и среднее за 7 дней"
 
-    @app.callback(Output("ao-ov-tree", "figure"), *common, Input("ao-ov-dim", "value"))
+    @app.callback(Output("ao-ov-tree", "figure"), *common, Input("ao-ov-dim", "value"), Input("ao-tabs", "value"))
     def ov_tree(*a):
+        _tab(a[-1], "overview")
+        a = a[:-1]
         dim = a[-1] or "tg"
         stores, sl, d1, d2, cur = _args(*a[:-1])
         g = data.grouped(_sales(stores, sl, d1, d2, cur), [dim])
@@ -254,8 +268,10 @@ def register(app):
                   Output("ao-grid-as", "rowData"), Output("ao-grid-as", "columnDefs"),
                   Output("ao-grid-as", "dashGridOptions"),
                   *common, Input("ao-dim", "value"), Input("ao-lvl", "value"), Input("ao-lang", "value"),
-                  State("ao-grid-as", "dashGridOptions"))
+                  Input("ao-tabs", "value"), State("ao-grid-as", "dashGridOptions"))
     def assort(*a):
+        _tab(a[-2], "assort")
+        a = a[:-2] + a[-1:]
         dim, lvl, lang, opts = a[-4] or "brand", a[-3] or "dim", a[-2], a[-1]
         stores, sl, d1, d2, cur = _args(*a[:-4])
         x = _sales(stores, sl, d1, d2, cur)
@@ -287,8 +303,11 @@ def register(app):
                   Output("ao-grid-st", "rowData"), Output("ao-grid-st", "columnDefs"),
                   Output("ao-grid-st", "dashGridOptions"),
                   *common, Input("ao-st-dim", "value"), Input("ao-st-filter", "value"), Input("ao-lang", "value"),
-                  State("ao-grid-st", "dashGridOptions"))
+                  Input("ao-st-lvl", "value"), Input("ao-tabs", "value"), State("ao-grid-st", "dashGridOptions"))
     def stock(*a):
+        _tab(a[-2], "stock")
+        slvl = a[-3] or "article"
+        a = a[:-3] + a[-1:]
         dim, flt, lang, opts = a[-4] or "tg", a[-3] or "all", a[-2], a[-1]
         stores, sl, _d1, _d2, cur = _args(*a[:-4])
         st = data.prepare_stock(data.load()["stock"], stores, sl, cur)
@@ -311,7 +330,8 @@ def register(app):
                 dead_cost=("dead_cost", "sum")).reset_index()
             daily = gd["sold_28"] / 28
             gd["cover"] = (gd["on_hand"].clip(lower=0) / daily).where(daily > 0)
-        rows = st if flt == "all" else st[st["status"] == flt]
+        base = st if slvl == "sku" else data.stock_by_article(st)
+        rows = base if flt == "all" else base[base["status"] == flt]
         rows = _lang(rows.assign(status_label=rows["status"].map(STATUS_LABEL)), lang)
         sort = {"low": "cover", "out": "sold_28", "dead": "stock_cost"}.get(flt)
         if sort:
@@ -328,8 +348,10 @@ def register(app):
 
     # ── продавцы ────────────────────────────────────────────────────────────
     @app.callback(Output("ao-sel-chart", "figure"), Output("ao-grid-sel", "rowData"),
-                  Output("ao-grid-sel", "columnDefs"), *common)
+                  Output("ao-grid-sel", "columnDefs"), *common, Input("ao-tabs", "value"))
     def sellers(*a):
+        _tab(a[-1], "sellers")
+        a = a[:-1]
         stores, sl, d1, d2, cur = _args(*a)
         g = data.sellers(_sales(stores, sl, d1, d2, cur))
         return charts.sellers(g, cur), _rows(g) if not g.empty else [], seller_cols(cur)
@@ -340,8 +362,10 @@ def register(app):
         c_out += [Output(f"ao-c-{k}", "children"), Output(f"ao-c-{k}-sub", "children")]
 
     @app.callback(*c_out, Output("ao-pay", "figure"), Output("ao-pay-share", "figure"), Output("ao-cust-m", "figure"),
-                  *common, Input("ao-pay-gran", "value"))
+                  *common, Input("ao-pay-gran", "value"), Input("ao-tabs", "value"))
     def customers(*a):
+        _tab(a[-1], "cust")
+        a = a[:-1]
         gran = a[-1] or "week"
         stores, sl, d1, d2, cur = _args(*a[:-1])
         c = data.load()
