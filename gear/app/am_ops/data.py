@@ -39,7 +39,10 @@ def _frame(model, cols) -> pd.DataFrame:
 
 def warm():
     """Загрузка витрин в память сразу при старте процесса, чтобы первый пользователь не ждал."""
+    import sys
     import threading
+    if not any(k in " ".join(sys.argv) for k in ("gunicorn", "runserver", "uvicorn")):
+        return                             # manage.py-команды и загрузка витрин прогрев не делают
 
     def _run():
         try:
