@@ -12,8 +12,8 @@ import os
 import time
 
 SCHEMA = "am_dwh"
-COST_TYPE = "Цена1"          # вид цены 1С с себестоимостью
-RETAIL_TYPE = "Розничная"
+COST_TYPE = os.getenv("AM_DWH_COST_TYPE", "Цена1")               # вид цены 1С с себестоимостью
+RETAIL_TYPE = os.getenv("AM_DWH_RETAIL_TYPE", "Розничная цена")  # розничная цена на полке
 OVERLAP = "1 hour"           # запас на задержку обмена при дозагрузке
 
 # имя → (колонки, запрос к хранилищу, группа документа, ключ документа)
