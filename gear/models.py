@@ -52,6 +52,13 @@ class RetailSales(models.Model):
         verbose_name_plural = "Розничные продажи"
 
 
+class AmOps(models.Model):
+    class Meta:
+        managed = False
+        verbose_name = "Армения · оперативные продажи"
+        verbose_name_plural = "Армения · оперативные продажи"
+
+
 class Exports(models.Model):
     """Заглушка: держит права на выгрузки из верхнего меню админки.
 

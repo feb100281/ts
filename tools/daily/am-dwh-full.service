@@ -1,0 +1,12 @@
+[Unit]
+Description=Армения: полная загрузка из хранилища 1С (am_dwh_sync --full)
+After=network-online.target postgresql.service
+
+[Service]
+Type=oneshot
+User=daria
+WorkingDirectory=/home/daria/ts
+ExecStart=/home/daria/ts/.venv/bin/python manage.py am_dwh_sync --full
+StandardOutput=append:/home/daria/ts/logs/am_dwh_sync.log
+StandardError=append:/home/daria/ts/logs/am_dwh_sync.log
+TimeoutStartSec=1h

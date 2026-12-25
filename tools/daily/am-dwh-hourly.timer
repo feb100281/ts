@@ -1,0 +1,8 @@
+[Unit]
+Description=Армения: дозагрузка новых чеков каждый час в часы работы магазина (10:05–22:05 по Еревану)
+
+[Timer]
+OnCalendar=*-*-* 10..22:05:00 Asia/Yerevan
+
+[Install]
+WantedBy=timers.target

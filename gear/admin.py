@@ -2,7 +2,7 @@
 from django.contrib import admin
 from django.utils.html import format_html
 
-from .models import SegmentsSales, DailySales, CostsControl, Stats, Loans, ManPack, TelegramAccess, TelegramQuestion, RetailSales
+from .models import SegmentsSales, DailySales, CostsControl, Stats, Loans, ManPack, TelegramAccess, TelegramQuestion, RetailSales, AmOps
 
 
 @admin.register(SegmentsSales)
@@ -95,6 +95,20 @@ class CostsControlDashboardAdmin(admin.ModelAdmin):
 @admin.register(RetailSales)
 class RetailSalesDashboardAdmin(admin.ModelAdmin):
     change_list_template = "admin/gear/retailsales/retailsales.html"
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def get_queryset(self, request):
+        return self.model.objects.none()
+
+
+@admin.register(AmOps)
+class AmOpsDashboardAdmin(admin.ModelAdmin):
+    change_list_template = "admin/gear/amops/amops.html"
 
     def has_add_permission(self, request):
         return False

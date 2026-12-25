@@ -635,3 +635,119 @@ class RetailSaleName(models.Model):
 
     def __str__(self):
         return self.name_ru or self.name
+
+
+# ── Армения, оперативные данные: витрины схемы am_dwh (заполняет команда am_dwh_sync) ──
+
+class AmDwhSale(models.Model):
+    """Строка чека или возврата с атрибутами товара и себестоимостью («Цена1» на дату чека, AMD)."""
+    id = models.BigIntegerField(primary_key=True)
+    kind = models.CharField(max_length=10)
+    doc_number = models.CharField(max_length=50)
+    line_no = models.IntegerField()
+    ts = models.DateTimeField()
+    d = models.DateField()
+    store = models.CharField(max_length=200, null=True)
+    article = models.CharField(max_length=100, null=True)
+    size = models.CharField(max_length=100, null=True)
+    name = models.CharField(max_length=500, null=True)
+    brand = models.CharField(max_length=200, null=True)
+    tg = models.CharField(max_length=200, null=True)
+    tg_plus = models.CharField(max_length=200, null=True)
+    division = models.CharField(max_length=200, null=True)
+    gender = models.CharField(max_length=200, null=True)
+    gender_plus = models.CharField(max_length=200, null=True)
+    category = models.CharField(max_length=200, null=True)
+    product_category = models.CharField(max_length=200, null=True)
+    collection = models.CharField(max_length=200, null=True)
+    country = models.CharField(max_length=200, null=True)
+    color = models.CharField(max_length=200, null=True)
+    qty = models.DecimalField(max_digits=15, decimal_places=3)
+    price = models.DecimalField(max_digits=15, decimal_places=2, null=True)
+    gross = models.DecimalField(max_digits=15, decimal_places=2, null=True)
+    amount = models.DecimalField(max_digits=15, decimal_places=2)
+    disc_auto = models.DecimalField(max_digits=15, decimal_places=2)
+    disc_manual = models.DecimalField(max_digits=15, decimal_places=2)
+    bonus_spent = models.DecimalField(max_digits=15, decimal_places=2)
+    cost = models.DecimalField(max_digits=15, decimal_places=2, null=True)
+    cost_src = models.CharField(max_length=10, null=True)
+    seller = models.CharField(max_length=200, null=True)
+    customer_id = models.UUIDField(null=True)
+    loyal = models.BooleanField()
+    rate_rub = models.DecimalField(max_digits=12, decimal_places=6, null=True)
+
+    class Meta:
+        managed = False
+        db_table = 'am_dwh"."mart_sales'
+        verbose_name = "Армения: строка продаж (оперативно)"
+
+
+class AmDwhStock(models.Model):
+    """Текущий остаток по магазину, артикулу и размеру с продажами за 28 и 90 дней."""
+    id = models.BigIntegerField(primary_key=True)
+    store = models.CharField(max_length=200, null=True)
+    store_type = models.CharField(max_length=20, null=True)
+    article = models.CharField(max_length=100, null=True)
+    size = models.CharField(max_length=100, null=True)
+    name = models.CharField(max_length=500, null=True)
+    brand = models.CharField(max_length=200, null=True)
+    tg = models.CharField(max_length=200, null=True)
+    tg_plus = models.CharField(max_length=200, null=True)
+    division = models.CharField(max_length=200, null=True)
+    gender = models.CharField(max_length=200, null=True)
+    gender_plus = models.CharField(max_length=200, null=True)
+    category = models.CharField(max_length=200, null=True)
+    product_category = models.CharField(max_length=200, null=True)
+    collection = models.CharField(max_length=200, null=True)
+    country = models.CharField(max_length=200, null=True)
+    color = models.CharField(max_length=200, null=True)
+    on_hand = models.DecimalField(max_digits=15, decimal_places=3)
+    reserved = models.DecimalField(max_digits=15, decimal_places=3)
+    since = models.DateField(null=True)
+    sold_28 = models.DecimalField(max_digits=15, decimal_places=3)
+    sold_90 = models.DecimalField(max_digits=15, decimal_places=3)
+    rev_90 = models.DecimalField(max_digits=15, decimal_places=2)
+    last_sale = models.DateField(null=True)
+    retail_price = models.DecimalField(max_digits=15, decimal_places=2, null=True)
+    cost_unit = models.DecimalField(max_digits=15, decimal_places=2, null=True)
+    rate_rub = models.DecimalField(max_digits=12, decimal_places=6, null=True)
+    sales_to = models.DateField(null=True)
+
+    class Meta:
+        managed = False
+        db_table = 'am_dwh"."mart_stock'
+        verbose_name = "Армения: остаток (оперативно)"
+
+
+class AmDwhPayment(models.Model):
+    """Оплаты чеков по дням, магазинам и способам оплаты."""
+    id = models.BigIntegerField(primary_key=True)
+    d = models.DateField()
+    store = models.CharField(max_length=200, null=True)
+    method = models.CharField(max_length=30, null=True)
+    method_name = models.CharField(max_length=200, null=True)
+    amount = models.DecimalField(max_digits=15, decimal_places=2)
+    checks = models.IntegerField()
+    rate_rub = models.DecimalField(max_digits=12, decimal_places=6, null=True)
+
+    class Meta:
+        managed = False
+        db_table = 'am_dwh"."mart_payments'
+        verbose_name = "Армения: оплаты (оперативно)"
+
+
+class AmDwhSync(models.Model):
+    """Журнал загрузок из хранилища."""
+    id = models.BigIntegerField(primary_key=True)
+    started_at = models.DateTimeField()
+    finished_at = models.DateTimeField(null=True)
+    mode = models.CharField(max_length=20, null=True)
+    ok = models.BooleanField(null=True)
+    message = models.TextField(null=True)
+    last_package = models.DateTimeField(null=True)
+    data_to = models.DateTimeField(null=True)
+
+    class Meta:
+        managed = False
+        db_table = 'am_dwh"."sync_log'
+        verbose_name = "Армения: загрузка из хранилища"

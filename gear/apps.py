@@ -18,6 +18,7 @@ class GearConfig(AppConfig):
             from .app.manpack import app as manpack_app
             from .app.retail_sales import app as retail_sales_app
             from .app.payroll import app as payroll_app
+            from .app.am_ops import app as am_ops_app
             
             
   
