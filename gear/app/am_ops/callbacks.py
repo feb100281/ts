@@ -104,7 +104,7 @@ def _xlsx(rows: list[dict], cols: list[dict], title: str, subtitle: str, name: s
     for c in cols:
         vf = str((c.get("valueFormatter") or {}).get("function", ""))
         kinds.append("pct" if "'%'" in vf else "days" if "дн" in vf else "dec" if "toFixed(2)" in vf
-                     else "date" if "reverse" in vf else "num" if c.get("type") == "rightAligned" else "text")
+                     else "date" if "reverse" in vf else "days" if "продавался" in vf else "num" if c.get("type") == "rightAligned" else "text")
     unit = {"cost_unit", "retail_price", "avg_price", "avg_check", "per_day", "days"}   # не суммируются в итоге
     kinds = ["unit" if c["field"] in unit and k == "num" else k for c, k in zip(cols, kinds)]
     fmt = {"pct": mp.FMT_PCT, "days": "#,##0", "dec": "#,##0.00", "num": mp.FMT_MONEY, "unit": "#,##0"}
@@ -241,7 +241,7 @@ def _stock_frame(p: dict) -> pd.DataFrame:
         sort = {"low": "cover", "out": "sold_28", "dead": "stock_cost"}.get(flt, "on_hand")
         rows = rows.sort_values(sort, ascending=(sort == "cover"), na_position="last")
         cols = ["store", "article", "size", "name", "brand", "tg", "collection", "status_label", "on_hand",
-                "sold_28", "sold_90", "cover", "last_sale", "quiet_days", "cost_unit", "retail_price", "stock_cost",
+                "sold_28", "sold_90", "cover", "last_sale", "nosale_days", "quiet_days", "cost_unit", "retail_price", "stock_cost",
                 "stock_retail"]
         return rows[cols].reset_index(drop=True)
     return _cached("st", p, build)

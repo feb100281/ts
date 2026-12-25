@@ -100,6 +100,8 @@ DEC1 = {"function": "params.value == null ? '' : params.value.toFixed(1).replace
 DEC2 = {"function": "params.value == null ? '' : params.value.toFixed(2).replace('.', ',')"}
 PCT = {"function": "params.value == null ? '' : params.value.toFixed(1).replace('.', ',') + '%'"}
 DAYS = {"function": "params.value == null ? '' : Math.round(params.value) + ' дн'"}
+NOSALE = {"function": "params.value == null ? (params.data && params.data.on_hand > 0 ? 'не продавался' : '') "
+                      ": Math.round(params.value) + ' дн'"}
 DATE = {"function": "params.value ? params.value.split('-').reverse().join('.') : ''"}
 NUM = {"type": "rightAligned", "filter": "agNumberColumnFilter", "minWidth": 105}
 MARGIN_STYLE = {"styleConditions": [
@@ -175,7 +177,10 @@ def stock_cols(cur: str) -> list[dict]:
         {"field": "cover", "headerName": "Хватит на", "valueFormatter": DAYS, **NUM, "minWidth": 95,
          "cellStyle": COVER_STYLE},
         {"field": "last_sale", "headerName": "Последняя продажа", "valueFormatter": DATE, "minWidth": 120},
-        {"field": "quiet_days", "headerName": "Без движения", "valueFormatter": DAYS, **NUM, "minWidth": 100},
+        {"field": "nosale_days", "headerName": "Без продаж", "valueFormatter": NOSALE, **NUM, "minWidth": 110},
+        {"field": "quiet_days", "headerName": "Остаток не менялся", "valueFormatter": DAYS, **NUM, "minWidth": 110,
+         "headerTooltip": "Дней с последнего изменения остатка (продажа, перемещение, приёмка). История остатков "
+                          "в хранилище — с ноября 2026, поэтому больше этого срока не бывает"},
         m("cost_unit", "Себест. ед.", cur),
         m("retail_price", "Розн. цена", "AMD"),
         m("stock_cost", "Остаток по себест.", cur, minWidth=130),

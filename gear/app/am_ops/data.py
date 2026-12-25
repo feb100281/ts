@@ -119,8 +119,8 @@ def _enrich_stock(df: pd.DataFrame) -> pd.DataFrame:
     daily = df["sold_28"] / 28.0
     df["cover"] = np.where(daily > 0, df["on_hand"] / daily.where(daily > 0, 1), np.nan)
     ref = df["sales_to"].max() if df["sales_to"].notna().any() else pd.Timestamp.today().normalize()
-    quiet_from = df[["last_sale", "since"]].max(axis=1)
-    df["quiet_days"] = (ref - quiet_from).dt.days
+    df["nosale_days"] = (ref - df["last_sale"]).dt.days        # пусто — ни одной продажи за всю историю
+    df["quiet_days"] = (ref - df["since"]).dt.days             # сколько дней не менялся остаток
     df["status"] = stock_status(df["on_hand"], df["sold_28"], df["sold_90"], df["cover"].fillna(np.inf))
     return df
 
@@ -389,7 +389,7 @@ def stock_by_article(st: pd.DataFrame) -> pd.DataFrame:
     g = st.groupby(["store", "article"], sort=False).agg(
         name=("name", "first"), brand=("brand", "first"), tg=("tg", "first"), collection=("collection", "first"),
         on_hand=("on_hand", "sum"), sold_28=("sold_28", "sum"), sold_90=("sold_90", "sum"),
-        last_sale=("last_sale", "max"), quiet_days=("quiet_days", "min"), cost_unit=("cost_unit", "max"),
+        last_sale=("last_sale", "max"), quiet_days=("quiet_days", "min"), nosale_days=("nosale_days", "min"), cost_unit=("cost_unit", "max"),
         retail_price=("retail_price", "max"), stock_cost=("stock_cost", "sum"), stock_retail=("stock_retail", "sum"),
         sizes=("size", "nunique")).reset_index()
     daily = g["sold_28"] / 28.0
