@@ -596,9 +596,11 @@ def apply(p: dict, owner_id: int) -> dict:
             rep["contracts"] += 1
             rep["conds"] += 1
             own.add(c.id)
-            q = (CfData.objects.filter(owner_id=owner_id, contract__isnull=True, manual=False, splits__isnull=True)
-                 .filter(Q(cp=cp) | Q(cp_final=cp)).exclude(id__in=split_ids))
-            for row in q.select_for_update():
+            with_splits = CfSplits.objects.values("transaction_id")
+            ids = list(CfData.objects.filter(owner_id=owner_id, contract__isnull=True, manual=False)
+                       .filter(Q(cp_id=cp.id) | Q(cp_final_id=cp.id))
+                       .exclude(id__in=with_splits).exclude(id__in=split_ids).values_list("id", flat=True))
+            for row in CfData.objects.select_for_update().filter(id__in=ids):
                 cf = cf_dir.get("Приход" if row.dt else "Расход")
                 row.contract_id, row.manual = c.id, True
                 if not row.cp_final_id:
