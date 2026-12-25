@@ -241,7 +241,7 @@ def _stock_frame(p: dict) -> pd.DataFrame:
         sort = {"low": "cover", "out": "sold_28", "dead": "stock_cost"}.get(flt, "on_hand")
         rows = rows.sort_values(sort, ascending=(sort == "cover"), na_position="last")
         cols = ["store", "article", "size", "name", "brand", "tg", "collection", "status_label", "on_hand",
-                "sold_28", "sold_90", "cover", "last_sale", "nosale_days", "quiet_days", "cost_unit", "retail_price", "stock_cost",
+                "sold_28", "sold_90", "cover", "last_sale", "nosale_days", "cost_unit", "retail_price", "stock_cost",
                 "stock_retail"]
         return rows[cols].reset_index(drop=True)
     return _cached("st", p, build)

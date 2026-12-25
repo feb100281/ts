@@ -178,9 +178,6 @@ def stock_cols(cur: str) -> list[dict]:
          "cellStyle": COVER_STYLE},
         {"field": "last_sale", "headerName": "Последняя продажа", "valueFormatter": DATE, "minWidth": 120},
         {"field": "nosale_days", "headerName": "Без продаж", "valueFormatter": NOSALE, **NUM, "minWidth": 110},
-        {"field": "quiet_days", "headerName": "Остаток не менялся", "valueFormatter": DAYS, **NUM, "minWidth": 110,
-         "headerTooltip": "Дней с последнего изменения остатка (продажа, перемещение, приёмка). История остатков "
-                          "в хранилище — с ноября 2026, поэтому больше этого срока не бывает"},
         m("cost_unit", "Себест. ед.", cur),
         m("retail_price", "Розн. цена", "AMD"),
         m("stock_cost", "Остаток по себест.", cur, minWidth=130),
