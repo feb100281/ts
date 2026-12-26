@@ -23,6 +23,7 @@ step() {                                   # шаг от владельца пр
     fi
 }
 
+step load_currency_rates --from "$(TZ=Europe/Moscow date -d '5 days ago' +%F)" --to "$(TZ=Europe/Moscow date -d 'tomorrow' +%F)"
 step fin_report_range "$FROM" "$TO" --overwrite
 step duck_etl --update
 step stocks_etl
