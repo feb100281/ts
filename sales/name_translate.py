@@ -53,7 +53,7 @@ def translate_new(log=print, redo: bool = False) -> int:
     from sales.models import RetailSale, RetailSaleName
 
     known = dict(RetailSaleName.objects.values_list("name", "manual"))
-    names = set(RetailSale.objects.exclude(name="").values_list("name", flat=True).distinct())
+    names = set(RetailSale.objects.exclude(name="").values_list("name", flat=True).distinct()) | _dwh_names()
     todo = sorted(n for n in names if n not in known or (redo and not known[n]))
     if not todo:
         log("Переводы наименований: новых нет")
@@ -73,6 +73,17 @@ def translate_new(log=print, redo: bool = False) -> int:
             break
     log(f"Переводы наименований: добавлено {done} из {len(todo)}")
     return done
+
+
+def _dwh_names() -> set[str]:
+    """Наименования из оперативного хранилища Армении (am_dwh.product), если оно загружено."""
+    from django.db import connection
+    try:
+        with connection.cursor() as cur:
+            cur.execute("SELECT DISTINCT name FROM am_dwh.product WHERE coalesce(name, '') <> ''")
+            return {r[0] for r in cur.fetchall()}
+    except Exception:
+        return set()
 
 
 def _save(pairs: dict[str, str]) -> None:

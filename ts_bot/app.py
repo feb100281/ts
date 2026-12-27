@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import traceback
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from . import periods, store, views
 from . import sections as sec
@@ -163,8 +163,7 @@ class App:
             return self.show(uid, chat, "v:bank:last")
         if key == "assort":
             return self.show(uid, chat, "a:brand:m")
-        default = "d" if key in ("sales", "pay") else "m"
-        self.show(uid, chat, f"v:{key}:{default}")
+        self.show(uid, chat, f"v:{key}:m")
 
     def render(self, uid, payload: str) -> tuple[views.Reply, dict | None, str]:
         """payload: v:<раздел>:<аргумент> или a:<разрез>:<период>. Возвращает ответ, кнопки, ключ раздела."""
@@ -181,11 +180,35 @@ class App:
             rows.append(self.tools(payload, r, f"a:{a}", cur=True))
             return r, kb(rows), key
         key = a
-        if not store.can(uid, key):
+        if key != "trend" and not store.can(uid, key):
             raise PermissionError
         if key == "summary":
-            r = views.morning(cur, with_finance=bool(store.sections_of(uid) & sec.FINANCE))
-            return r, kb([self.tools(payload, r, None, cur=True)]), key
+            day = None
+            if b == "t":
+                day = views.today_am()
+            elif b.startswith("D"):
+                day = date(int(b[1:5]), int(b[5:7]), int(b[7:9]))
+            r = views.morning(cur, with_finance=bool(store.sections_of(uid) & sec.FINANCE), day=day)
+            full = views.last_full_day(cur)
+            rows = []
+            if full:
+                btn = []
+                if (views.last_day(cur) or full) > full:
+                    btn.append(("• Сегодня" if b == "t" else "Сегодня", "v:summary:t"))
+                btn.append(("• Вчера" if b == "-" else "Вчера", "v:summary:-"))
+                d2 = full - timedelta(days=1)
+                btn.append((f"{d2:%d.%m}", f"v:summary:D{d2:%Y%m%d}"))
+                rows.append(btn)
+            rows.append([("📅 Другой день", "w:summary")] + self.tools(payload, r, None, cur=True))
+            return r, kb(rows), key
+        if key == "trend":
+            if not store.can(uid, "sales"):
+                raise PermissionError
+            r = views.trend(b, cur)
+            names = {"day": "Дни", "week": "Недели", "month": "Месяцы"}
+            rows = [[(("• " if g == b else "📈 ") + t, f"v:trend:{g}") for g, t in names.items()],
+                    [("📊 Продажи за период", "v:sales:m")] + self.tools(payload, r, None, cur=True)]
+            return r, kb(rows), "sales"
         if key == "stock":
             r = views.stock(cur)
             return r, kb([self.tools(payload, r, None, cur=True)]), key
@@ -214,6 +237,9 @@ class App:
         else:
             raise KeyError(key)
         rows = self.period_rows(f"v:{key}", b)
+        if key == "sales":
+            rows.append([("📈 По дням", "v:trend:day"), ("📈 По неделям", "v:trend:week"),
+                         ("📈 По месяцам", "v:trend:month")])
         rows.append(self.tools(payload, r, f"v:{key}", cur=key != "moves"))
         return r, kb(rows), key
 
@@ -238,9 +264,9 @@ class App:
             except PermissionError:
                 return self.bot.send(chat, "Этот раздел вам не открыт.")
         store.log(uid, _describe(payload))
-        if r.png:
+        if r.pngs:
             try:
-                self.bot.photo(chat, "chart.png", r.png)
+                self.bot.album(chat, r.pngs)
             except TelegramError as exc:
                 log.warning("картинка: %s", exc)
         self.say(chat, r.text, markup)
@@ -282,6 +308,9 @@ class App:
             if rest == "bank":
                 self.wait[uid] = ("bank",)
                 return self.bot.send(chat, "Напишите дату, например <code>30.11.2026</code>.")
+            if rest == "summary":
+                self.wait[uid] = ("day",)
+                return self.bot.send(chat, "За какой день сводка? Например <code>20.12</code> или <code>20.12.2026</code>.")
             self.wait[uid] = ("period", rest)
             return self.bot.send(chat, "Напишите период: <code>01.12–15.12</code>, один день <code>05.12</code>, "
                                        "месяц <code>ноябрь</code> или <code>11.2026</code>.")
@@ -295,6 +324,17 @@ class App:
                 self.wait[uid] = w
                 return self.bot.send(chat, "Не понял период. Пример: <code>01.12–15.12</code> или <code>ноябрь</code>.")
             return self.show(uid, chat, f"{w[1]}:{periods.custom_code(*rng)}")
+        if w[0] == "day":
+            rng = periods.parse(text, date.today())
+            if not rng:
+                self.wait[uid] = w
+                return self.bot.send(chat, "Не понял дату. Пример: <code>20.12</code>.")
+            return self.show(uid, chat, f"v:summary:D{rng[1]:%Y%m%d}")
+        if w[0] == "pack" and store.is_admin(uid):
+            store.kv_set("pack_words", text.strip()[:500])
+            store.log(uid, "поменяла слова для упаковки")
+            return self.bot.send(chat, f"Готово. Упаковкой считаю товары, где встречается: {esc(text.strip())}",
+                                 kb([[("⚙️ Администрирование", "ad:menu")]]))
         if w[0] == "bank":
             rng = periods.parse(text, date.today())
             if not rng:
@@ -302,14 +342,32 @@ class App:
                 return self.bot.send(chat, "Не понял дату. Пример: <code>30.11.2026</code>.")
             return self.show(uid, chat, f"v:bank:{rng[1]:%Y%m%d}")
         if w[0] == "invnote" and store.is_admin(uid):
-            keys = w[1]
-            code = store.create_invite(text[:80], keys, uid)
-            store.log(uid, f"создала приглашение «{text[:40]}»")
-            link = f"https://t.me/{self.bot.username}?start={code}"
-            return self.bot.send(chat, f"🔗 Приглашение для <b>{esc(text[:80])}</b>\n"
-                                       f"Доступ: {esc(sec.label(keys))}\n\n{link}\n\n"
-                                       "Ссылка одноразовая и действует 24 часа. Перешлите её человеку.",
-                                 kb([[("⚙️ Администрирование", "ad:menu")]]))
+            return self.send_invite(uid, chat, text.strip()[:80], w[1])
+
+    def send_invite(self, uid, chat, name, keys) -> None:
+        from . import cards
+        code = store.create_invite(name, keys, uid)
+        store.log(uid, f"создала приглашение «{name[:40]}»")
+        link = f"https://t.me/{self.bot.username}?start={code}"
+        until = (datetime.now() + timedelta(hours=24)).strftime("%d.%m %H:%M")
+        feats = [sec.CARD[k_] for k_ in sec.CARD_ORDER if sec.CARD_KEYS[k_] & set(keys)]
+        first = name.split(",")[0].split()[0] if name else ""
+        caption = (f"{esc(first)}, приглашаю вас в нашего помощника по продажам и финансам 👋\n\n"
+                   + "\n".join(f"• {esc(f)}" for f in feats)
+                   + "\n\nНажмите кнопку ниже — бот откроется и сразу пустит вас. Ссылка одноразовая, на сутки.")
+        markup = {"inline_keyboard": [[{"text": "🚀 Открыть бота", "url": link}]]}
+        with Busy(self.bot, chat, "upload_photo"):
+            try:
+                png = cards.invite(name, feats, until, self.bot.username)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("открытка: %s", exc)
+                png = None
+        if png:
+            self.bot.photo(chat, "invite.png", png, caption, markup)
+        else:
+            self.bot.send(chat, caption, markup)
+        self.bot.send(chat, "☝️ Перешлите это сообщение сотруднику — у него будет открытка и кнопка входа. "
+                            "Когда он войдёт, вам придёт уведомление.", kb([[("⚙️ Администрирование", "ad:menu")]]))
 
     # ── администрирование ──────────────────────────────────────────────────
     def admin_menu(self, chat, mid=None) -> None:
@@ -322,7 +380,8 @@ class App:
             text += f"\nПоследняя рассылка: {last}"
         markup = kb([[("➕ Пригласить", "ad:inv"), ("👥 Пользователи", "ad:users")],
                      [("👀 Посмотреть рассылку", "ad:prev"), ("📤 Разослать сейчас", "ad:send")],
-                     [("🔗 Приглашения", "ad:invs"), ("🕘 Активность", "ad:act")]])
+                     [("🔗 Приглашения", "ad:invs"), ("🕘 Активность", "ad:act")],
+                     [("🛍 Что считать упаковкой", "ad:pack"), ("🤖 Аватар бота", "ad:ava")]])
         if mid:
             self.bot.edit(chat, mid, text, markup)
         else:
@@ -373,7 +432,8 @@ class App:
             keys = self.drafts.pop(uid, set()) or set(sec.PRESETS["sales"])
             self.wait[uid] = ("invnote", sorted(keys, key=sec.KEYS.index))
             return self.bot.edit(chat, mid, f"Доступ: {esc(sec.label(keys))}\n\n"
-                                            "Напишите, для кого приглашение — имя или должность (видно только вам).")
+                                            "Напишите имя и фамилию сотрудника — так будет подписана открытка. "
+                                            "Например: <i>Ани Саргсян, директор магазина</i>")
         if cmd == "invs":
             inv = store.pending_invites()
             if not inv:
@@ -418,6 +478,17 @@ class App:
             markup["inline_keyboard"].insert(-1, [{"text": "⛔ Отключить" if u["active"] else "✅ Включить",
                                                    "callback_data": f"ad:ua:{tid}"}])
             return self.bot.edit(chat, mid, text, markup)
+        if cmd == "pack":
+            self.wait[uid] = ("pack",)
+            return self.bot.send(chat, "🛍 Упаковку (пакеты и т.п.) показываю отдельно и не считаю в штуках товара.\n"
+                                       f"Сейчас это товары, где в артикуле, названии или категории есть: "
+                                       f"<code>{esc(', '.join(views.pack_words()))}</code>\n\n"
+                                       "Пришлите новый список через запятую — или нажмите любой раздел, чтобы оставить как есть.")
+        if cmd == "ava":
+            from . import cards
+            self.bot.photo(chat, "avatar.png", cards.avatar(),
+                           "Аватар бота. Сохраните картинку и отправьте её в @BotFather командой /setuserpic.")
+            return
         if cmd == "act":
             rows = store.activity(40)
             lines = ["🕘 <b>Последние действия</b>", ""]
@@ -447,7 +518,7 @@ def _describe(payload: str) -> str:
         title = f"Бренды и категории · {dict(DIM_BTN).get(a, a)}"
         code = b
     else:
-        title, code = sec.TITLE.get(a, a), b
+        title, code = ({"trend": "Динамика продаж"}.get(a) or sec.TITLE.get(a, a)), b
     if code in TITLE_PERIOD:
         title += f" · {TITLE_PERIOD[code]}"
     elif code.startswith("c") and len(code) == 18:

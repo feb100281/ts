@@ -13,6 +13,15 @@ def _am_owner_ids() -> list[int]:
     return list(Owners.objects.exclude(country="RU").values_list("id", flat=True))
 
 
+def name_map() -> dict[str, str]:
+    """Переводы наименований с армянского (справочник RetailSaleName, правится на сайте)."""
+    from sales.models import RetailSaleName
+    try:
+        return {n: r for n, r in RetailSaleName.objects.exclude(name_ru="").values_list("name", "name_ru")}
+    except Exception:
+        return {}
+
+
 # ── курсы ЦБ РФ (руб. за единицу валюты) ───────────────────────────────────
 
 def rates_on(d: date, currencies) -> dict[str, float]:

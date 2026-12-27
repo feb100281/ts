@@ -31,8 +31,8 @@ def broadcast(bot: Bot, recipients: list[int], mark: bool = True, preview: bool 
         try:
             if preview:
                 bot.send(uid, "👀 <b>Так выглядит утренняя рассылка</b> (отправлено только вам)")
-            if r.png:
-                bot.photo(uid, "summary.png", r.png, silent=False)
+            if r.pngs:
+                bot.album(uid, r.pngs)
             for part in _split(r.text):
                 bot.send(uid, part, silent=True)
             if r.xlsx:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import re
 from datetime import date, datetime
 
 import pandas as pd
@@ -34,7 +35,8 @@ def book(sheets: list[dict]) -> bytes:
     wb = Workbook()
     wb.remove(wb.active)
     for sh in sheets:
-        ws = wb.create_sheet(sh["name"][:31])
+        title = re.sub(r"[\\/*?:\[\]]", "-", sh["name"])[:31]
+        ws = wb.create_sheet(title)
         rows = sh["rows"]
         recs = rows.to_dict("records") if isinstance(rows, pd.DataFrame) else list(rows)
         cols = sh["cols"]

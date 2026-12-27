@@ -48,3 +48,11 @@ def menu_rows(keys, admin: bool) -> list[list[str]]:
     if admin:
         rows.append([ADMIN_BUTTON])
     return rows
+
+# строки открытки-приглашения: что увидит сотрудник
+CARD = {"summary": "Сводка за день с выводами", "sales": "Продажи, бренды, продавцы, оплаты",
+        "stock": "Остатки товара", "bank": "Деньги на счетах и в кассе", "moves": "Движение денег по статьям",
+        "loans": "Займы: суммы, ставки, сроки", "manpack": "Продажи для мен пака"}
+CARD_ORDER = list(CARD)
+CARD_KEYS = {"summary": {"summary", "mail"}, "sales": {"sales", "assort", "sellers", "pay"}, "stock": {"stock"},
+             "bank": {"bank"}, "moves": {"moves"}, "loans": {"loans"}, "manpack": {"manpack"}}

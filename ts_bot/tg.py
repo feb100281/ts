@@ -114,6 +114,15 @@ class Bot:
                          reply_markup=markup, disable_notification=silent or None,
                          files={"photo": (filename, data, "image/png")})
 
+    def album(self, chat, images: list[bytes], silent: bool = False):
+        """Несколько картинок одним сообщением-альбомом."""
+        if len(images) == 1:
+            return self.photo(chat, "chart.png", images[0], silent=silent)
+        media = [{"type": "photo", "media": f"attach://p{i}"} for i in range(len(images))]
+        files = {f"p{i}": (f"p{i}.png", b, "image/png") for i, b in enumerate(images)}
+        return self.call("sendMediaGroup", timeout=120, chat_id=chat, media=media,
+                         disable_notification=silent or None, files=files)
+
     def document(self, chat, filename, data: bytes, caption="", silent: bool = False,
                  mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"):
         return self.call("sendDocument", timeout=180, chat_id=chat, caption=caption or None, parse_mode="HTML",
