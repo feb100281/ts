@@ -39,3 +39,4 @@ _to_delete/
 # модель распознавания речи и логи сервера
 data/whisper/
 logs/
+data/am_bot.sqlite3*

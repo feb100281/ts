@@ -1,0 +1,16 @@
+[Unit]
+Description=Telegram-бот Армении (продажи и финансы)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=daria
+WorkingDirectory=/home/daria/ts
+ExecStart=/home/daria/ts/.venv/bin/python manage.py am_bot
+Restart=always
+RestartSec=10
+StandardOutput=append:/home/daria/ts/logs/am_bot.log
+StandardError=append:/home/daria/ts/logs/am_bot.log
+
+[Install]
+WantedBy=multi-user.target
