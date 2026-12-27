@@ -1,4 +1,4 @@
-# am_bot/tg.py
+# ts_bot/tg.py
 """Клиент Telegram Bot API на requests (прокси — TELEGRAM_PROXY, как у других ботов проекта)."""
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import requests
 
-log = logging.getLogger("am_bot")
+log = logging.getLogger("ts_bot")
 
 
 class TelegramError(RuntimeError):
@@ -24,7 +24,7 @@ class TelegramUnreachable(TelegramError):
 class Bot:
     def __init__(self, token: str):
         if not token:
-            raise TelegramError("AM_BOT_TOKEN не задан в .env")
+            raise TelegramError("TS_BOT_TOKEN не задан в .env")
         self.base = f"https://api.telegram.org/bot{token}/"
         self.http = requests.Session()
         proxy = (os.getenv("TELEGRAM_PROXY") or "").strip()

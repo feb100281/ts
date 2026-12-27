@@ -1,4 +1,4 @@
-# am_bot/views.py
+# ts_bot/views.py
 """Содержимое разделов: текст, картинка, Excel. Данные продаж — витрины am_dwh, финансы — ts."""
 from __future__ import annotations
 

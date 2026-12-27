@@ -1,4 +1,4 @@
-"""Telegram-бот Армении: продажи и финансы (long polling)."""
+"""Telegram-бот группы: продажи и финансы (long polling)."""
 import logging
 import os
 import time
@@ -11,15 +11,15 @@ COMMANDS = [("menu", "Главное меню"), ("help", "Что умеет б�
 
 
 class Command(BaseCommand):
-    help = "Telegram-бот Армении (AM_BOT_TOKEN, AM_BOT_ADMINS в .env)"
+    help = "Telegram-бот группы (TS_BOT_TOKEN, TS_BOT_ADMINS в .env)"
 
     def handle(self, *args, **opts):
-        from am_bot.app import App
-        from am_bot.tg import Bot, TelegramUnreachable
+        from ts_bot.app import App
+        from ts_bot.tg import Bot, TelegramUnreachable
 
         logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-        log = logging.getLogger("am_bot")
-        bot = Bot(os.getenv("AM_BOT_TOKEN", ""))
+        log = logging.getLogger("ts_bot")
+        bot = Bot(os.getenv("TS_BOT_TOKEN", ""))
         me = bot.me()
         bot.set_commands(COMMANDS)
         log.info("бот @%s запущен", me.get("username"))

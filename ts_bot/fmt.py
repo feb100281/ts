@@ -1,4 +1,4 @@
-# am_bot/fmt.py
+# ts_bot/fmt.py
 """Форматирование чисел и дат для сообщений."""
 from __future__ import annotations
 

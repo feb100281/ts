@@ -1,5 +1,5 @@
-# am_bot/store.py
-"""Пользователи, приглашения и журнал бота — SQLite в data/am_bot.sqlite3."""
+# ts_bot/store.py
+"""Пользователи, приглашения и журнал бота — SQLite в data/ts_bot.sqlite3."""
 from __future__ import annotations
 
 import os
@@ -17,13 +17,13 @@ _ready = False
 
 def db_path() -> Path:
     from django.conf import settings
-    p = Path(os.getenv("AM_BOT_DB") or Path(settings.BASE_DIR) / "data" / "am_bot.sqlite3")
+    p = Path(os.getenv("TS_BOT_DB") or Path(settings.BASE_DIR) / "data" / "ts_bot.sqlite3")
     p.parent.mkdir(parents=True, exist_ok=True)
     return p
 
 
 def admins() -> set[int]:
-    return {int(x) for x in (os.getenv("AM_BOT_ADMINS") or "").replace(" ", "").split(",") if x.isdigit()}
+    return {int(x) for x in (os.getenv("TS_BOT_ADMINS") or "").replace(" ", "").split(",") if x.isdigit()}
 
 
 def is_admin(tg_id: int) -> bool:

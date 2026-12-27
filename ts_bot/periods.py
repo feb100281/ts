@@ -1,4 +1,4 @@
-# am_bot/periods.py
+# ts_bot/periods.py
 """Периоды для кнопок: код → даты."""
 from __future__ import annotations
 

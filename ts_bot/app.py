@@ -1,4 +1,4 @@
-# am_bot/app.py
+# ts_bot/app.py
 """Обработка сообщений и кнопок бота Армении."""
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from . import sections as sec
 from .fmt import esc
 from .tg import Bot, Busy, TelegramError
 
-log = logging.getLogger("am_bot")
+log = logging.getLogger("ts_bot")
 
 PERIOD_SECTIONS = {"sales", "sellers", "pay", "moves"}
 TITLE_PERIOD = dict(periods.BUTTONS)

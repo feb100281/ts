@@ -1,4 +1,4 @@
-# am_bot/daily.py
+# ts_bot/daily.py
 """Утренняя рассылка: картинка, сводка с выводами, Excel."""
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from . import sections as sec
 from . import store, views
 from .tg import Bot, TelegramError
 
-log = logging.getLogger("am_bot")
+log = logging.getLogger("ts_bot")
 
 
 def _split(text: str) -> list[str]:

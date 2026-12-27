@@ -1,4 +1,4 @@
-# am_bot/xl.py
+# ts_bot/xl.py
 """Excel в оформлении управленческого пакета (зелёная шапка, зебра, итоги)."""
 from __future__ import annotations
 

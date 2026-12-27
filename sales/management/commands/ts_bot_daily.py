@@ -1,4 +1,4 @@
-"""Утренняя рассылка бота Армении (таймер am-bot-daily, 7:30 МСК)."""
+"""Утренняя рассылка бота Армении (таймер ts-bot-daily, 7:30 МСК)."""
 import logging
 import os
 from datetime import date
@@ -14,12 +14,12 @@ class Command(BaseCommand):
         parser.add_argument("--force", action="store_true", help="разослать, даже если сегодня уже было")
 
     def handle(self, *args, **opts):
-        from am_bot import store
-        from am_bot.daily import broadcast
-        from am_bot.tg import Bot
+        from ts_bot import store
+        from ts_bot.daily import broadcast
+        from ts_bot.tg import Bot
 
         logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-        bot = Bot(os.getenv("AM_BOT_TOKEN", ""))
+        bot = Bot(os.getenv("TS_BOT_TOKEN", ""))
         bot.me()
         if opts["preview"]:
             res = broadcast(bot, sorted(store.admins()), mark=False, preview=True)

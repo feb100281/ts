@@ -1,4 +1,4 @@
-# am_bot/sections.py
+# ts_bot/sections.py
 """Разделы бота: кнопка меню, название, что внутри. Права выдаются по разделам."""
 from __future__ import annotations
 

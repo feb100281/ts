@@ -1,4 +1,4 @@
-# am_bot/charts.py
+# ts_bot/charts.py
 """Картинки для Telegram: matplotlib, зелёная гамма проекта."""
 from __future__ import annotations
 
