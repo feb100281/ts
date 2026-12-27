@@ -141,9 +141,15 @@ def loans(on: date | None = None) -> pd.DataFrame:
     if df.empty:
         return df
     df["owner"] = df["contract_id"].map(am)
+    for col in ("total_drawdown", "total_repaid", "total_interest_accrued", "total_interest_repaid", "contract_amount",
+                "rate", "ending_balance", "interest_balance", "total_debt", "condition_rate",
+                "condition_contract_amount", "penalty_rate"):
+        if col in df:
+            df[col] = pd.to_numeric(df[col], errors="coerce").astype(float)
     df["rate_pct"] = df["condition_rate"].where(df["condition_rate"].notna(), df["rate"])
-    df["rate_pct"] = df["rate_pct"].map(lambda v: v * 100 if v is not None and 0 < v < 1 else v)
-    df["amount"] = df["condition_contract_amount"].where(df["condition_contract_amount"] > 0,
+    df["rate_pct"] = df["rate_pct"].map(lambda v: v * 100 if pd.notna(v) and 0 < v < 1 else v)
+    df["currency"] = df["currency"].fillna("RUB")
+    df["amount"] = df["condition_contract_amount"].where(df["condition_contract_amount"].fillna(0) > 0,
                                                          df["contract_amount"])
     df["days_left"] = (pd.to_datetime(df["repayment_date"]) - pd.Timestamp(on)).dt.days
     df["closed"] = (df["total_debt"].abs() < 0.01) & (df["total_drawdown"] > 0)
@@ -174,3 +180,33 @@ def manpack_months() -> pd.DataFrame:
     g["profit"] = g["rev"] - g["cost"]
     g["margin"] = (g["profit"] / g["rev"] * 100).where(g["rev"] != 0)
     return g.sort_values("period")
+
+
+# ── остатки на конец дня (снимки ночной загрузки) ──────────────────────────
+
+def stock_dates() -> list[date]:
+    from sales.models import AmDwhStockDaily
+    try:
+        return list(AmDwhStockDaily.objects.order_by("-d").values_list("d", flat=True).distinct()[:800])
+    except Exception:
+        return []
+
+
+def stock_on(d: date) -> tuple[date | None, pd.DataFrame]:
+    """Снимок на дату или ближайший раньше неё."""
+    from sales.models import AmDwhStockDaily
+    try:
+        snap = AmDwhStockDaily.objects.filter(d__lte=d).order_by("-d").values_list("d", flat=True).first()
+    except Exception:
+        return None, pd.DataFrame()
+    if not snap:
+        return None, pd.DataFrame()
+    rows = list(AmDwhStockDaily.objects.filter(d=snap).values(
+        "store", "article", "name", "brand", "tg", "collection", "category", "on_hand", "cost_unit", "retail_price",
+        "rate_rub"))
+    df = pd.DataFrame(rows)
+    for c in ("on_hand", "cost_unit", "retail_price", "rate_rub"):
+        df[c] = pd.to_numeric(df[c], errors="coerce").astype(float)
+    for c in ("store", "article", "name", "brand", "tg", "collection", "category"):
+        df[c] = df[c].fillna("").astype(str)
+    return snap, df

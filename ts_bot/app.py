@@ -180,7 +180,7 @@ class App:
             rows.append(self.tools(payload, r, f"a:{a}", cur=True))
             return r, kb(rows), key
         key = a
-        if key != "trend" and not store.can(uid, key):
+        if not store.can(uid, {"trend": "sales", "stockd": "stock"}.get(key, key)):
             raise PermissionError
         if key == "summary":
             day = None
@@ -211,7 +211,15 @@ class App:
             return r, kb(rows), "sales"
         if key == "stock":
             r = views.stock(cur)
-            return r, kb([self.tools(payload, r, None, cur=True)]), key
+            y = views.today_am() - timedelta(days=1)
+            pm = y.replace(day=1) - timedelta(days=1)
+            rows = [[("📅 На конец вчера", f"v:stockd:{y:%Y%m%d}"), (f"На {pm:%d.%m}", f"v:stockd:{pm:%Y%m%d}"),
+                     ("Другая дата", "w:stock")], self.tools(payload, r, None, cur=True)]
+            return r, kb(rows), key
+        if key == "stockd":
+            d = date(int(b[:4]), int(b[4:6]), int(b[6:8]))
+            r = views.stock_on(d, cur)
+            return r, kb([[("📦 Остатки сейчас", "v:stock:-")] + self.tools(payload, r, None, cur=True)]), "stock"
         if key == "loans":
             r = views.loans(show_closed=b == "1")
             return r, kb([[("Показать погашенные" if b == "0" else "Только действующие", f"v:loans:{'1' if b == '0' else '0'}")],
@@ -308,6 +316,9 @@ class App:
             if rest == "bank":
                 self.wait[uid] = ("bank",)
                 return self.bot.send(chat, "Напишите дату, например <code>30.11.2026</code>.")
+            if rest == "stock":
+                self.wait[uid] = ("stockday",)
+                return self.bot.send(chat, "На конец какого дня показать остатки? Например <code>30.11.2026</code>.")
             if rest == "summary":
                 self.wait[uid] = ("day",)
                 return self.bot.send(chat, "За какой день сводка? Например <code>20.12</code> или <code>20.12.2026</code>.")
@@ -330,6 +341,12 @@ class App:
                 self.wait[uid] = w
                 return self.bot.send(chat, "Не понял дату. Пример: <code>20.12</code>.")
             return self.show(uid, chat, f"v:summary:D{rng[1]:%Y%m%d}")
+        if w[0] == "stockday":
+            rng = periods.parse(text, date.today())
+            if not rng:
+                self.wait[uid] = w
+                return self.bot.send(chat, "Не понял дату. Пример: <code>30.11.2026</code>.")
+            return self.show(uid, chat, f"v:stockd:{rng[1]:%Y%m%d}")
         if w[0] == "pack" and store.is_admin(uid):
             store.kv_set("pack_words", text.strip()[:500])
             store.log(uid, "поменяла слова для упаковки")
@@ -481,7 +498,8 @@ class App:
         if cmd == "pack":
             self.wait[uid] = ("pack",)
             return self.bot.send(chat, "🛍 Упаковку (пакеты и т.п.) показываю отдельно и не считаю в штуках товара.\n"
-                                       f"Сейчас это товары, где в артикуле, названии или категории есть: "
+                                       f"Сейчас упаковка — товары, у которых артикул начинается с одного из слов "
+                                       f"или это слово целиком есть в названии: "
                                        f"<code>{esc(', '.join(views.pack_words()))}</code>\n\n"
                                        "Пришлите новый список через запятую — или нажмите любой раздел, чтобы оставить как есть.")
         if cmd == "ava":
@@ -518,7 +536,7 @@ def _describe(payload: str) -> str:
         title = f"Бренды и категории · {dict(DIM_BTN).get(a, a)}"
         code = b
     else:
-        title, code = ({"trend": "Динамика продаж"}.get(a) or sec.TITLE.get(a, a)), b
+        title, code = ({"trend": "Динамика продаж", "stockd": "Остатки на дату"}.get(a) or sec.TITLE.get(a, a)), b
     if code in TITLE_PERIOD:
         title += f" · {TITLE_PERIOD[code]}"
     elif code.startswith("c") and len(code) == 18:

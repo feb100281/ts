@@ -23,7 +23,7 @@ _prep: dict = {}
 _lock = threading.Lock()
 S = {"AMD": "֏", "RUB": "₽"}
 U = {"AMD": "драм", "RUB": "руб."}          # в картинках: в шрифте нет знака драма
-PACK_DEFAULT = "pack, пакет, упаков, պայուսակ, տոպրակ"
+PACK_DEFAULT = "Pack, бумажный пакет, пакет-майка, Թղթե պայուսակ"
 
 
 @dataclass
@@ -46,12 +46,16 @@ def pack_words() -> list[str]:
 
 
 def _is_pack(df: pd.DataFrame, words) -> np.ndarray:
+    """Упаковка: артикул начинается со слова из списка или слово целиком есть в названии."""
     if df.empty or not words:
         return np.zeros(len(df), dtype=bool)
-    pat = "|".join(re.escape(w) for w in words)
-    hay = (df["article"].astype(str) + " " + df["name"].astype(str) + " " + df.get("name_orig", df["name"]).astype(str)
-           + " " + df["tg"].astype(str) + " " + df["category"].astype(str)).str.lower()
-    return hay.str.contains(pat, regex=True).to_numpy()
+    art = df["article"].astype(str).str.lower()
+    names = (df["name"].astype(str) + " | " + df.get("name_orig", df["name"]).astype(str)).str.lower()
+    m = np.zeros(len(df), dtype=bool)
+    for w in words:
+        m |= art.str.startswith(w).to_numpy()
+        m |= names.str.contains(rf"(?<!\w){re.escape(w)}(?!\w)", regex=True).to_numpy()
+    return m
 
 
 def _ru(df: pd.DataFrame, names: dict) -> pd.DataFrame:
@@ -285,7 +289,8 @@ def _low_list(st, n=3) -> list[str]:
         return []
     a = ops.stock_by_article(st[~st["pack"]])
     a = a[(a["status"].isin(["low", "out"])) & (a["sold_28"] >= 3)].sort_values("sold_28", ascending=False)
-    return [f"{esc(r.name[:28])} ({esc(r.brand)}) — {fmt.num(max(r.on_hand, 0))} шт." for r in a.head(n).itertuples()]
+    return [f"{esc(r.name[:28])}{' · ' + esc(r.brand) if r.brand else ''}, арт. {esc(r.article)} — "
+            f"{fmt.num(max(r.on_hand, 0))} шт." for r in a.head(n).itertuples()]
 
 
 def _pack_low(st) -> list[str]:
@@ -294,7 +299,7 @@ def _pack_low(st) -> list[str]:
         return []
     g = p.groupby("article").agg(name=("name", "first"), on_hand=("on_hand", "sum"), sold_28=("sold_28", "sum"))
     g["days"] = (g["on_hand"].clip(lower=0) / (g["sold_28"] / 28)).where(g["sold_28"] > 0)
-    g = g[g["days"].notna() & (g["days"] < 7)].sort_values("days")
+    g = g[g["days"].notna() & (g["days"] < 7) & (g["sold_28"] >= 28)].sort_values("days")
     return [f"{esc(r.name[:24])}: {fmt.num(max(r.on_hand, 0))} шт., хватит ≈ на {fmt.num(r.days)} дн."
             for r in g.itertuples()]
 
@@ -631,6 +636,52 @@ def stock(cur: str = "AMD") -> Reply:
     def excel():
         return ("Армения_остатки.xlsx", xl.book([_stock_sheet(sba, s_, cur) for s_ in ("low", "out", "dead", "all", "pack")]))
     return Reply("\n".join(L), [b for b in (card, png) if b], excel)
+
+
+def stock_on(d: date, cur: str = "AMD") -> Reply:
+    snap, df = fin.stock_on(d)
+    if snap is None or df.empty:
+        first = (fin.stock_dates() or [None])[-1]
+        return Reply("📦 Остатков на эту дату нет. Снимки остатков на конец дня копятся с ночи после запуска"
+                     + (f", первый — на {fmt.dday(first)}." if first else "."))
+    names = fin.name_map()
+    df = _ru(df, names)
+    df["pack"] = _is_pack(df, pack_words())
+    k_ = 1.0 if cur == "AMD" else df["rate_rub"].fillna(df["rate_rub"].mean())
+    on = df["on_hand"].clip(lower=0)
+    df["stock_cost"] = on * df["cost_unit"].fillna(0) * k_
+    df["stock_retail"] = on * df["retail_price"].fillna(0) * k_
+    goods = df[~df["pack"]]
+    m = lambda v: fmt.mln(v, cur).replace(" ֏", "").replace(" ₽", "")  # noqa: E731
+    tiles = [dict(label="Товара, шт.", value=fmt.num(goods["on_hand"].clip(lower=0).sum()),
+                  note=f"{fmt.num((goods['on_hand'] > 0).sum())} артикулов"),
+             dict(label="По себестоимости", value=m(goods["stock_cost"].sum())),
+             dict(label="В рознице", value=m(goods["stock_retail"].sum()), bar=charts.C["navy"])]
+    card = charts.card(f"Остатки на конец {fmt.day(snap)}", f"в {'драмах' if cur == 'AMD' else 'рублях'} · без упаковки",
+                       tiles)
+    by_b = goods.groupby("brand")["stock_cost"].sum().sort_values(ascending=False)
+    by_b = by_b[by_b.index != ""].head(10)
+    tot = goods["stock_cost"].sum()
+    png = charts.hbars(by_b.index, by_b.values, f"Остаток по брендам на {fmt.dday(snap)}", f"по себестоимости, {U[cur]}",
+                       shares=list(by_b.values / tot * 100) if tot else None) if len(by_b) else None
+    L = [f"📦 <b>Остатки на конец {fmt.day(snap)} {snap.year}</b>"]
+    if snap != d:
+        L.append(f"<i>На {fmt.dday(d)} снимка нет — показан ближайший раньше.</i>")
+    rows = [[_clean(b_), k(v)] for b_, v in by_b.items()]
+    if rows:
+        L.append(table([("бренд", 20, "<"), (f"тыс{S[cur]}", 11, ">")], rows))
+
+    def excel():
+        cols = [("store", "Магазин", "text"), ("article", "Артикул", "text"), ("name", "Наименование", "text"),
+                ("brand", "Бренд", "text"), ("tg", "TG", "text"), ("collection", "Коллекция", "text"),
+                ("on_hand", "Остаток, шт.", "qty"), ("cost_unit", "Себест. ед.", "unit"),
+                ("stock_cost", "Остаток по себест.", "money"), ("stock_retail", "Остаток в рознице", "money")]
+        return (f"Армения_остатки_{snap:%Y-%m-%d}.xlsx", xl.book([
+            dict(name="Товар", title=f"Остатки на конец {snap:%d.%m.%Y}", subtitle=f"{S[cur]}, по артикулам",
+                 cols=cols, rows=goods.sort_values("stock_cost", ascending=False)),
+            dict(name="Упаковка", title=f"Упаковка на конец {snap:%d.%m.%Y}", subtitle="шт.",
+                 cols=cols, rows=df[df["pack"]])]))
+    return Reply("\n".join(L), [b_ for b_ in (card, png) if b_], excel)
 
 
 # ── продавцы ───────────────────────────────────────────────────────────────

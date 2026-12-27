@@ -89,8 +89,29 @@ CREATE TABLE IF NOT EXISTS am_dwh.sync_log (
 """
 
 
+SNAP_DDL = [
+    """CREATE TABLE IF NOT EXISTS am_dwh.stock_daily (
+        id bigserial PRIMARY KEY, d date NOT NULL, store text, article text, name text, brand text, tg text,
+        collection text, category text, on_hand numeric, cost_unit numeric, retail_price numeric, rate_rub numeric)""",
+    "CREATE INDEX IF NOT EXISTS am_stock_daily_d ON am_dwh.stock_daily (d)",
+]
+
+# снимок остатков на конец вчерашнего дня (Ереван): ночная загрузка идёт после последнего пакета из 1С
+SNAPSHOT = [
+    "DELETE FROM am_dwh.stock_daily WHERE d = (now() AT TIME ZONE 'Asia/Yerevan')::date - 1",
+    """INSERT INTO am_dwh.stock_daily (d, store, article, name, brand, tg, collection, category, on_hand, cost_unit,
+                                       retail_price, rate_rub)
+    SELECT (now() AT TIME ZONE 'Asia/Yerevan')::date - 1, store, article, max(name), max(brand), max(tg),
+           max(collection), max(category), sum(on_hand),
+           round(sum(on_hand * cost_unit) / NULLIF(sum(on_hand) FILTER (WHERE cost_unit IS NOT NULL), 0), 2),
+           max(retail_price), max(rate_rub)
+    FROM am_dwh.mart_stock WHERE on_hand <> 0
+    GROUP BY store, article""",
+]
+
+
 def ddl() -> list[str]:
-    out = [f"CREATE SCHEMA IF NOT EXISTS {SCHEMA}", LOG_DDL]
+    out = [f"CREATE SCHEMA IF NOT EXISTS {SCHEMA}", LOG_DDL, *SNAP_DDL]
     out += [f"CREATE TABLE IF NOT EXISTS {SCHEMA}.{n} ({cols})" for n, (cols, *_r) in T.items()]
     return out + INDEXES
 
@@ -361,6 +382,10 @@ def run(full: bool = False, log=print) -> dict:
             with dst.cursor() as c:
                 for q in mart_sql():
                     c.execute(q)
+                if full:
+                    for q in SNAPSHOT:
+                        c.execute(q)
+                    rows["stock_daily"] = c.rowcount
                 c.execute("SELECT max(issued_at_local) FROM am_dwh.receipt WHERE is_active")
                 data_to = c.fetchone()[0]
                 for m in MARTS:

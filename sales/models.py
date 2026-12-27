@@ -719,6 +719,28 @@ class AmDwhStock(models.Model):
         verbose_name = "Армения: остаток (оперативно)"
 
 
+class AmDwhStockDaily(models.Model):
+    """Снимок остатков на конец дня по магазину и артикулу (пишет ночная загрузка am_dwh_sync --full)."""
+    id = models.BigIntegerField(primary_key=True)
+    d = models.DateField()
+    store = models.CharField(max_length=200, null=True)
+    article = models.CharField(max_length=100, null=True)
+    name = models.CharField(max_length=500, null=True)
+    brand = models.CharField(max_length=200, null=True)
+    tg = models.CharField(max_length=200, null=True)
+    collection = models.CharField(max_length=200, null=True)
+    category = models.CharField(max_length=200, null=True)
+    on_hand = models.DecimalField(max_digits=16, decimal_places=3, null=True)
+    cost_unit = models.DecimalField(max_digits=16, decimal_places=2, null=True)
+    retail_price = models.DecimalField(max_digits=16, decimal_places=2, null=True)
+    rate_rub = models.DecimalField(max_digits=16, decimal_places=6, null=True)
+
+    class Meta:
+        managed = False
+        db_table = 'am_dwh"."stock_daily'
+        verbose_name = "Армения: остаток на конец дня"
+
+
 class AmDwhPayment(models.Model):
     """Оплаты чеков по дням, магазинам и способам оплаты."""
     id = models.BigIntegerField(primary_key=True)
