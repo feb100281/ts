@@ -143,6 +143,23 @@ def pnl_frame(g: pd.DataFrame, gran: str, title: str, sub: str) -> bytes:
     return pnl(labels, g["cost"], g["profit"], g["ret"], g["margin"].fillna(0), title, sub, wk, every)
 
 
+def compare(labels, cur_vals, prev_vals, names, title: str, sub: str = "") -> bytes:
+    """Два ряда рядом: эта неделя и прошлая."""
+    fig, ax = _fig()
+    n = len(labels)
+    x = list(range(n))
+    w = 0.38
+    ax.bar([i - w / 2 for i in x], list(prev_vals), width=w, color=C["soft"], label=names[1], zorder=2)
+    ax.bar([i + w / 2 for i in x], list(cur_vals), width=w, color=C["accent"], label=names[0], zorder=2)
+    top = max(list(cur_vals) + list(prev_vals) + [1])
+    for i, v in enumerate(cur_vals):
+        ax.text(i + w / 2, v + top * 0.015, short(v), ha="center", va="bottom", fontsize=7.4, color=C["dark"])
+    ax.set_xticks(x)
+    ax.set_xticklabels(labels, fontsize=8.5)
+    ax.set_ylim(0, top * 1.15)
+    return _png(fig, title, sub, legend_ax=ax)
+
+
 def bars(labels, values, title: str, sub: str = "", highlight_last: bool = True, fmt=short) -> bytes:
     fig, ax = _fig()
     vals = list(values)

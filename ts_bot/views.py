@@ -173,6 +173,32 @@ def pnl_chart(g: pd.DataFrame, gran: str, title: str, cur: str) -> bytes | None:
                                              f"прибыль; ниже нуля — возвраты; линия — маржа")
 
 
+# ── план продаж ────────────────────────────────────────────────────────────
+
+def plan_of(month: date) -> float | None:
+    from . import store
+    v = store.kv_get(f"plan:{month:%Y-%m}")
+    try:
+        return float(v) if v else None
+    except ValueError:
+        return None
+
+
+def plan_line(last: date, mtd_amd: float) -> str:
+    """«🎯 План 45 млн ֏: выполнено 64%, нужно 210 тыс в день» — или пусто, если плана нет."""
+    plan = plan_of(last.replace(day=1))
+    if not plan:
+        return ""
+    dim = calendar.monthrange(last.year, last.month)[1]
+    left_days = dim - last.day
+    done = mtd_amd / plan * 100
+    rest = plan - mtd_amd
+    if rest <= 0:
+        return f"🎯 План {fmt.mln(plan)} выполнен: {done:.0f}% 🎉"
+    need = f", нужно {fmt.mln(rest / left_days)} в день (осталось {left_days} дн.)" if left_days else ", месяц закончился"
+    return f"🎯 План {fmt.mln(plan)}: выполнено {done:.0f}%{need}"
+
+
 # ── сводка ─────────────────────────────────────────────────────────────────
 
 def morning(cur: str = "AMD", with_finance: bool = True, day: date | None = None) -> Reply:
@@ -216,9 +242,7 @@ def morning(cur: str = "AMD", with_finance: bool = True, day: date | None = None
         dict(label=f"Месяц, 1–{last.day} {fmt.MONTHS_GEN[last.month - 1]}",
              value=fmt.mln(mk["rev"], cur).replace(" ֏", "").replace(" ₽", ""),
              note=f"{fmt.delta(m_ch)} к тем же дням" if m_ch is not None else "", tone=tone(m_ch)),
-        dict(label="Прогноз на месяц", value=fmt.mln(forecast, cur).replace(" ֏", "").replace(" ₽", ""),
-             note=(f"{fmt.delta(fmt.ch(forecast, pm_full))} к прошлому месяцу" if pm_full else ""),
-             tone=tone(fmt.ch(forecast, pm_full)), bar=charts.C["navy"]),
+        _forecast_tile(forecast, pm_full, last, cur, tone),
         dict(label="Чеков · средний чек", value=f"{fmt.num(dk['checks'])} · {fmt.mln(dk['avg_check'], cur)}"
              .replace(" ֏", "").replace(" ₽", ""),
              note=f"{fmt.num(dk['upt'], 1)} шт. в чеке" if dk.get("upt") else ""),
@@ -247,6 +271,10 @@ def morning(cur: str = "AMD", with_finance: bool = True, day: date | None = None
     if dk["brands"]:
         L.append("🏆 " + ", ".join(f"{esc(b)} {p:.0f}%" for b, p in dk["brands"]))
     L.append(f"📅 Месяц: <b>{fmt.mln(mk['rev'], cur)}</b>{rub(mk['rev'])}, прогноз ≈ {fmt.mln(forecast, cur)}")
+    mtd_amd = _cut(frames("AMD")[1], last.replace(day=1), last)["rev"].sum() if cur != "AMD" else mk["rev"]
+    pl = plan_line(last.date(), mtd_amd)
+    if pl:
+        L.append(pl)
     p = _cut(pay, last, last)
     if not p.empty and p["amt"].sum():
         g = p.groupby("method")["amt"].sum().sort_values(ascending=False)
@@ -282,6 +310,18 @@ def morning(cur: str = "AMD", with_finance: bool = True, day: date | None = None
     def excel():
         return f"Армения_сводка_{last:%Y-%m-%d}.xlsx", morning_xlsx(xs, st, last, cur, bal)
     return Reply("\n".join(L), [b for b in (card, chart) if b], excel)
+
+
+def _forecast_tile(forecast, pm_full, last, cur, tone) -> dict:
+    plan = plan_of(last.date().replace(day=1))
+    val = fmt.mln(forecast, cur).replace(" ֏", "").replace(" ₽", "")
+    if plan and cur == "AMD" and forecast:
+        f = fmt.ch(forecast, plan)
+        return dict(label="Прогноз на месяц · к плану", value=val, note=f"{fmt.delta(f)} к плану {fmt.mln(plan)}",
+                    tone=tone(f), bar=charts.C["navy"])
+    return dict(label="Прогноз на месяц", value=val,
+                note=(f"{fmt.delta(fmt.ch(forecast, pm_full))} к прошлому месяцу" if pm_full else ""),
+                tone=tone(fmt.ch(forecast, pm_full)), bar=charts.C["navy"])
 
 
 def _low_list(st, n=3) -> list[str]:
@@ -430,6 +470,10 @@ def sales(code: str, cur: str = "AMD") -> Reply:
     L = [f"📊 <b>Продажи · {esc(label)}</b>",
          f"Выручка <b>{fmt.money(k_['rev'], cur)}</b> {fmt.delta(dr)} · прибыль {fmt.mln(k_['profit'], cur)}"
          + (f" · в день {fmt.mln(k_['rev'] / days_n, cur)}" if n > 1 and days_n else "")]
+    if code == "m":
+        pl = plan_line(b, _cut(frames("AMD")[1], a, b)["rev"].sum())
+        if pl:
+            L.append(pl)
     if k_.get("cost_known") is not None and k_["cost_known"] < 97:
         L.append(f"<i>Себестоимость есть у {k_['cost_known']:.0f}% строк — маржа может быть выше реальной.</i>")
     L.append("<i>Динамика за 5 недель, 13 недель и 13 месяцев — кнопками ниже.</i>")
@@ -963,3 +1007,171 @@ def manpack(cur: str = "AMD") -> Reply:
         return "Армения_мен_пак_продажи.xlsx", xl.book([dict(name="По месяцам", title="Продажи для мен пака",
                                                               subtitle="файлы 1С, ֏ без НДС", cols=cols, rows=t)])
     return Reply("\n".join(L), [png], excel)
+
+
+# ── итоги недели ───────────────────────────────────────────────────────────
+
+def weekly(cur: str = "AMD") -> Reply:
+    _, x, st, _ = frames(cur)
+    full = last_full_day(cur)
+    if full is None:
+        return Reply("Нет данных продаж.")
+    lt = pd.Timestamp(full)
+    end = lt if lt.weekday() == 6 else lt - pd.Timedelta(days=lt.weekday() + 1)
+    a, pa, pb = end - pd.Timedelta(days=6), end - pd.Timedelta(days=13), end - pd.Timedelta(days=7)
+    w, wp = _cut(x, a, end), _cut(x, pa, pb)
+    k_, kp = ops.kpis(w), ops.kpis(wp)
+    if w.empty:
+        return Reply("За прошлую неделю продаж нет.")
+
+    def tone(v):
+        return None if v is None else "flat" if abs(v) < 1 else "up" if v > 0 else "down"
+    m = lambda v: fmt.mln(v, cur).replace(" ֏", "").replace(" ₽", "")  # noqa: E731
+    dr, dc, da = fmt.ch(k_["rev"], kp["rev"]), fmt.ch(k_["checks"], kp["checks"]), fmt.ch(k_["avg_check"], kp["avg_check"])
+    dm = (k_["margin"] - kp["margin"]) if k_.get("margin") is not None and kp.get("margin") is not None else None
+    tiles = [dict(label="Выручка за неделю", value=m(k_["rev"]), note=f"{fmt.delta(dr)} к прошлой неделе", tone=tone(dr)),
+             dict(label="Валовая прибыль", value=m(k_["profit"]), note=f"маржа {p0(k_['margin'])}" +
+                  (f" ({fmt.pp(dm)})" if dm is not None else ""), tone=tone(dm)),
+             dict(label="Чеков · средний чек", value=f"{fmt.num(k_['checks'])} · {m(k_['avg_check'])}",
+                  note=f"чеков {fmt.delta(dc)}, чек {fmt.delta(da)}", tone=tone(dc))]
+    card = charts.card(f"Итоги недели {a:%d.%m}–{end:%d.%m}", f"в {'драмах' if cur == 'AMD' else 'рублях'} без НДС · "
+                       f"сравнение с {pa:%d.%m}–{pb:%d.%m}", tiles)
+    cd = w.groupby(w["d"].dt.weekday)["rev"].sum().reindex(range(7), fill_value=0)
+    pd_ = wp.groupby(wp["d"].dt.weekday)["rev"].sum().reindex(range(7), fill_value=0)
+    comp = charts.compare([d.capitalize() for d in fmt.WD], cd.values, pd_.values, ["эта неделя", "прошлая"],
+                          "Выручка по дням недели", f"без НДС, {U[cur]}")
+    g = ops.grouped(w, ["brand"])
+    g = g[g["brand"] != ""].head(8)
+    prev = ops.grouped(wp, ["brand"]).set_index("brand")["rev"]
+    br = charts.hbars(g["brand"], g["rev"], "Лидеры недели по брендам", f"выручка, {U[cur]} · доля; справа — маржа",
+                      shares=list(g["share"]), margins=list(g["margin"])) if len(g) else None
+    L = [f"🗓 <b>Итоги недели {a:%d.%m}–{end:%d.%m}</b>",
+         f"Выручка <b>{fmt.mln(k_['rev'], cur)}</b> {fmt.delta(dr)} к прошлой неделе"]
+    best = cd.idxmax()
+    L.append(f"Лучший день — {fmt.WD[best]} ({fmt.mln(cd.max(), cur)})")
+    if len(g):
+        L.append("🏆 " + ", ".join(f"{esc(r.brand)} {fmt.delta(fmt.ch(r.rev, prev.get(r.brand)))}".strip()
+                                    for r in g.head(3).itertuples()))
+    sl = ops.sellers(w)
+    if not sl.empty:
+        L.append("👤 Продавец недели: " + f"<b>{esc(sl.iloc[0]['seller'])}</b> — {fmt.mln(sl.iloc[0]['rev'], cur)}")
+    low = _low_list(st, 5)
+    if low:
+        L += ["", "🔻 <b>Заканчивается</b>"] + [f"• {t}" for t in low]
+    return Reply("\n".join(L), [b_ for b_ in (card, comp, br) if b_])
+
+
+# ── список на дозаказ ──────────────────────────────────────────────────────
+
+def order_days() -> int:
+    from . import store
+    try:
+        return max(7, min(120, int(store.kv_get("order_days") or 30)))
+    except ValueError:
+        return 30
+
+
+ORDER_COLS = [("store", "Магазин", "text"), ("brand", "Бренд", "text"), ("article", "Артикул", "text"),
+              ("name", "Наименование", "text"), ("size", "Размер", "text"), ("on_hand", "Остаток, шт.", "qty"),
+              ("sold_28", "Продано 28 дн.", "qty"), ("per_day", "В день, шт.", "rate"), ("cover", "Хватит, дн.", "days"),
+              ("order", "Дозаказать, шт.", "qty"), ("cost_unit", "Себест. ед.", "unit"), ("order_cost", "Сумма по себест.", "money"),
+              ("last_sale", "Последняя продажа", "date")]
+
+
+def order_list(cur: str = "AMD") -> Reply:
+    _, _, st, _ = frames(cur)
+    days = order_days()
+    g = st[(~st["pack"]) & (st["sold_28"] > 0)].copy()
+    g["per_day"] = g["sold_28"] / 28.0
+    g["need"] = g["per_day"] * days - g["on_hand"].clip(lower=0)
+    g = g[(g["status"].isin(["low", "out"])) & (g["need"] >= 1)]
+    if g.empty:
+        return Reply("🧾 Дозаказывать нечего: ходового товара хватает больше чем на 14 дней.")
+    g["order"] = np.ceil(g["need"])
+    g["order_cost"] = g["order"] * g["cost_unit"].fillna(0)
+    g = g.sort_values(["brand", "article", "size"])
+    by_b = g.groupby("brand").agg(n=("order", "size"), qty=("order", "sum"), cost=("order_cost", "sum")) \
+        .sort_values("cost", ascending=False)
+    rows = [[_clean(b_) or "—", fmt.num(r.qty), k(r.cost)] for b_, r in by_b.head(12).iterrows()]
+    L = [f"🧾 <b>Список на дозаказ</b> · запас на {days} дн.",
+         f"Позиций (размеров): <b>{fmt.num(len(g))}</b>, штук: <b>{fmt.num(g['order'].sum())}</b>, "
+         f"по себестоимости ≈ <b>{fmt.mln(g['order_cost'].sum(), cur)}</b>",
+         table([("бренд", 16, "<"), ("шт.", 6, ">"), (f"тыс{S[cur]}", 9, ">")], rows),
+         "<i>Считаю по продажам за 28 дней: сколько докупить, чтобы хватило на "
+         f"{days} дн. Срок запаса меняется в «⚙️ Администрирование».</i>"]
+
+    def excel():
+        return (f"Армения_дозаказ_{today_am():%Y-%m-%d}.xlsx", xl.book([
+            dict(name="Дозаказ", title="Список на дозаказ", subtitle=f"запас на {days} дн. по продажам за 28 дней, {S[cur]}",
+                 cols=ORDER_COLS, rows=g),
+            dict(name="По брендам", title="Дозаказ по брендам", subtitle=f"{S[cur]}",
+                 cols=[("brand", "Бренд", "text"), ("n", "Позиций", "qty"), ("qty", "Штук", "qty"),
+                       ("cost", "Сумма по себест.", "money")], rows=by_b.reset_index())]))
+    return Reply("\n".join(L), [], excel)
+
+
+# ── итоги месяца ───────────────────────────────────────────────────────────
+
+def monthly(cur: str = "AMD", month: date | None = None) -> Reply:
+    """Итоги прошлого месяца: к предыдущему месяцу, к тому же месяцу год назад, план, 13 месяцев на графике."""
+    _, x, st, _ = frames(cur)
+    full = last_full_day(cur)
+    if full is None:
+        return Reply("Нет данных продаж.")
+    m0 = month or periods.add_months(full.replace(day=1), -1 if full.day < calendar.monthrange(full.year, full.month)[1] else 0)
+    m1 = (pd.Timestamp(m0) + pd.offsets.MonthEnd(0)).date()
+    pm0 = periods.add_months(m0, -1)
+    pm1 = (pd.Timestamp(pm0) + pd.offsets.MonthEnd(0)).date()
+    y0, y1 = periods.add_months(m0, -12), (pd.Timestamp(periods.add_months(m0, -12)) + pd.offsets.MonthEnd(0)).date()
+    w, wp, wy = _cut(x, m0, m1), _cut(x, pm0, pm1), _cut(x, y0, y1)
+    if w.empty:
+        return Reply(f"За {fmt.MONTHS[m0.month - 1]} продаж нет.")
+    k_, kp, ky = ops.kpis(w), ops.kpis(wp), ops.kpis(wy)
+
+    def tone(v):
+        return None if v is None else "flat" if abs(v) < 1 else "up" if v > 0 else "down"
+    m = lambda v: fmt.mln(v, cur).replace(" ֏", "").replace(" ₽", "")  # noqa: E731
+    name = f"{fmt.MONTHS[m0.month - 1]} {m0.year}"
+    dr, dy = fmt.ch(k_["rev"], kp["rev"]), fmt.ch(k_["rev"], ky["rev"]) if not wy.empty else None
+    dm = (k_["margin"] - kp["margin"]) if k_.get("margin") is not None and kp.get("margin") is not None else None
+    plan = plan_of(m0)
+    rev_amd = _cut(frames("AMD")[1], m0, m1)["rev"].sum()
+    tiles = [dict(label=f"Выручка · {name}", value=m(k_["rev"]), note=f"{fmt.delta(dr)} к прошлому месяцу",
+                  tone=tone(dr)),
+             dict(label="К тому же месяцу год назад", value=fmt.delta(dy) if dy is not None else "—",
+                  note=f"{fmt.MONTHS[y0.month - 1]} {y0.year}: {m(ky['rev'])}" if not wy.empty else "нет данных за год назад",
+                  tone=tone(dy), bar=charts.C["navy"]),
+             (dict(label="План", value=f"{rev_amd / plan * 100:.0f}%", note=f"из {fmt.mln(plan)}",
+                   tone="up" if rev_amd >= plan else "down") if plan else
+              dict(label="Валовая прибыль", value=m(k_["profit"]), note=fmt.delta(fmt.ch(k_["profit"], kp["profit"])),
+                   tone=tone(fmt.ch(k_["profit"], kp["profit"])))),
+             dict(label="Маржа", value=p0(k_["margin"]), note=fmt.pp(dm) if dm is not None else "", tone=tone(dm)),
+             dict(label="Чеков · средний чек", value=f"{fmt.num(k_['checks'])} · {m(k_['avg_check'])}",
+                  note=f"чеков {fmt.delta(fmt.ch(k_['checks'], kp['checks']))}"),
+             dict(label="Скидка · возвраты", value=f"{p0(k_['disc_pct'])} · {p0(k_['ret_pct'])}")]
+    card = charts.card(f"Итоги месяца · {name}", f"в {'драмах' if cur == 'AMD' else 'рублях'} без НДС", tiles)
+    g = pnl_table(_cut(x, periods.add_months(m0, -12), m1), "month")
+    chart = pnl_chart(g, "month", "Выручка по месяцам", cur)
+    gb = ops.grouped(w, ["brand"])
+    gb = gb[gb["brand"] != ""].head(8)
+    br = charts.hbars(gb["brand"], gb["rev"], f"Бренды · {name}", f"выручка, {U[cur]} · доля; справа — маржа",
+                      shares=list(gb["share"]), margins=list(gb["margin"])) if len(gb) else None
+    L = [f"📆 <b>Итоги месяца · {name}</b>",
+         f"Выручка <b>{fmt.mln(k_['rev'], cur)}</b> {fmt.delta(dr)} к прошлому месяцу"
+         + (f", {fmt.delta(dy)} к тому же месяцу {y0.year} года" if dy is not None else "")]
+    if plan:
+        L.append(f"🎯 План {fmt.mln(plan)}: выполнено {rev_amd / plan * 100:.0f}%")
+    rank = g.sort_values("rev", ascending=False).reset_index(drop=True)
+    pos = rank.index[rank["t"] == pd.Timestamp(m0)]
+    if len(pos) and len(rank) >= 6:
+        L.append(f"Это {pos[0] + 1}-й результат из {len(rank)} последних месяцев")
+    sl = ops.sellers(w)
+    if not sl.empty:
+        L.append(f"👤 Продавец месяца: <b>{esc(sl.iloc[0]['seller'])}</b> — {fmt.mln(sl.iloc[0]['rev'], cur)}")
+
+    def excel():
+        return (f"Армения_итоги_{m0:%Y-%m}.xlsx", xl.book([
+            dict(name="По месяцам", title="Продажи по месяцам", subtitle=f"{S[cur]} без НДС", cols=PNL_COLS,
+                 rows=_pnl_rows(g, "month")),
+            _dim_sheet(w, "brand", name, cur), _dim_sheet(w, "tg", name, cur), _sellers_sheet(w, name, cur)]))
+    return Reply("\n".join(L), [b_ for b_ in (card, chart, br) if b_], excel)

@@ -18,6 +18,13 @@ def _split(text: str) -> list[str]:
 
 
 def broadcast(bot: Bot, recipients: list[int], mark: bool = True, preview: bool = False) -> dict:
+    """Каждый день — сводка за вчера; по понедельникам ещё итоги недели, 1-го числа — итоги месяца."""
+    today = views.today_am()
+    extra = []
+    if today.weekday() == 0:
+        extra.append(("week", views.weekly("AMD")))
+    if today.day == 1:
+        extra.append(("month", views.monthly("AMD")))
     full = views.morning("AMD", with_finance=True)
     short = None
     files = {}
@@ -31,8 +38,13 @@ def broadcast(bot: Bot, recipients: list[int], mark: bool = True, preview: bool 
         try:
             if preview:
                 bot.send(uid, "👀 <b>Так выглядит утренняя рассылка</b> (отправлено только вам)")
+            for _, e in extra:
+                if e.pngs:
+                    bot.album(uid, e.pngs)
+                for part in _split(e.text):
+                    bot.send(uid, part, silent=True)
             if r.pngs:
-                bot.album(uid, r.pngs)
+                bot.album(uid, r.pngs, silent=bool(extra))
             for part in _split(r.text):
                 bot.send(uid, part, silent=True)
             if r.xlsx:

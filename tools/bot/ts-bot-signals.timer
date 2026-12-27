@@ -1,0 +1,9 @@
+[Unit]
+Description=Бот группы: сигналы каждый час 11:20–21:20 по Еревану (после загрузки из хранилища)
+
+[Timer]
+OnCalendar=*-*-* 11..21:20:00 Asia/Yerevan
+Persistent=false
+
+[Install]
+WantedBy=timers.target

@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import logging
+import re
 import traceback
 from datetime import date, datetime, timedelta
 
-from . import periods, store, views
+from . import fmt, periods, store, views
 from . import sections as sec
 from .fmt import esc
 from .tg import Bot, Busy, TelegramError
@@ -180,7 +181,8 @@ class App:
             rows.append(self.tools(payload, r, f"a:{a}", cur=True))
             return r, kb(rows), key
         key = a
-        if not store.can(uid, {"trend": "sales", "stockd": "stock"}.get(key, key)):
+        if not store.can(uid, {"trend": "sales", "stockd": "stock", "week": "summary", "month": "summary",
+                               "order": "stock"}.get(key, key)):
             raise PermissionError
         if key == "summary":
             day = None
@@ -199,8 +201,18 @@ class App:
                 d2 = full - timedelta(days=1)
                 btn.append((f"{d2:%d.%m}", f"v:summary:D{d2:%Y%m%d}"))
                 rows.append(btn)
-            rows.append([("📅 Другой день", "w:summary")] + self.tools(payload, r, None, cur=True))
+            rows.append([("📅 Другой день", "w:summary"), ("🗓 Итоги недели", "v:week:-"),
+                         ("📆 Итоги месяца", "v:month:-")])
+            rows.append(self.tools(payload, r, None, cur=True))
             return r, kb(rows), key
+        if key in ("week", "month"):
+            r = views.weekly(cur) if key == "week" else views.monthly(cur)
+            return r, kb([[("☀️ Сводка", "v:summary:-"), ("🗓 Неделя" if key == "month" else "📆 Месяц",
+                                                         "v:month:-" if key == "week" else "v:week:-")],
+                          self.tools(payload, r, None, cur=True)]), "summary"
+        if key == "order":
+            r = views.order_list(cur)
+            return r, kb([[("📦 Остатки", "v:stock:-")] + self.tools(payload, r, None, cur=True)]), "stock"
         if key == "trend":
             if not store.can(uid, "sales"):
                 raise PermissionError
@@ -213,7 +225,8 @@ class App:
             r = views.stock(cur)
             y = views.today_am() - timedelta(days=1)
             pm = y.replace(day=1) - timedelta(days=1)
-            rows = [[("📅 На конец вчера", f"v:stockd:{y:%Y%m%d}"), (f"На {pm:%d.%m}", f"v:stockd:{pm:%Y%m%d}"),
+            rows = [[("🧾 Список на дозаказ", "v:order:-")],
+                    [("📅 На конец вчера", f"v:stockd:{y:%Y%m%d}"), (f"На {pm:%d.%m}", f"v:stockd:{pm:%Y%m%d}"),
                      ("Другая дата", "w:stock")], self.tools(payload, r, None, cur=True)]
             return r, kb(rows), key
         if key == "stockd":
@@ -347,6 +360,26 @@ class App:
                 self.wait[uid] = w
                 return self.bot.send(chat, "Не понял дату. Пример: <code>30.11.2026</code>.")
             return self.show(uid, chat, f"v:stockd:{rng[1]:%Y%m%d}")
+        if w[0] == "plan" and store.is_admin(uid):
+            m_ = re.match(r"\s*(\d{1,2})[./](\d{4})\s+(.+)", text)
+            amt = _amount(m_.group(3)) if m_ else None
+            if not m_ or amt is None or not 1 <= int(m_.group(1)) <= 12:
+                self.wait[uid] = w
+                return self.bot.send(chat, "Не понял. Пример: <code>12.2026 45 млн</code>")
+            key_ = f"plan:{int(m_.group(2))}-{int(m_.group(1)):02d}"
+            store.kv_set(key_, "" if amt == 0 else str(amt))
+            store.log(uid, f"план {m_.group(1)}.{m_.group(2)}: {fmt.mln(amt) if amt else 'удалён'}")
+            return self.bot.send(chat, f"✅ План на {int(m_.group(1)):02d}.{m_.group(2)}: "
+                                       + (f"<b>{fmt.mln(amt)}</b>" if amt else "удалён"),
+                                 kb([[("🎯 Планы", "ad:plan"), ("⚙️ Администрирование", "ad:menu")]]))
+        if w[0] == "setting" and store.is_admin(uid):
+            amt = _amount(text)
+            if amt is None:
+                self.wait[uid] = w
+                return self.bot.send(chat, "Нужно число. Попробуйте ещё раз.")
+            store.kv_set(w[1], str(amt))
+            store.log(uid, f"настройка {w[1]} = {amt:g}")
+            return self.bot.send(chat, "✅ Сохранено.", kb([[("🔔 Сигналы", "ad:sig"), ("⚙️ Администрирование", "ad:menu")]]))
         if w[0] == "pack" and store.is_admin(uid):
             store.kv_set("pack_words", text.strip()[:500])
             store.log(uid, "поменяла слова для упаковки")
@@ -398,6 +431,7 @@ class App:
         markup = kb([[("➕ Пригласить", "ad:inv"), ("👥 Пользователи", "ad:users")],
                      [("👀 Посмотреть рассылку", "ad:prev"), ("📤 Разослать сейчас", "ad:send")],
                      [("🔗 Приглашения", "ad:invs"), ("🕘 Активность", "ad:act")],
+                     [("🎯 План продаж", "ad:plan"), ("🔔 Сигналы", "ad:sig")],
                      [("🛍 Что считать упаковкой", "ad:pack"), ("🤖 Аватар бота", "ad:ava")]])
         if mid:
             self.bot.edit(chat, mid, text, markup)
@@ -495,6 +529,40 @@ class App:
             markup["inline_keyboard"].insert(-1, [{"text": "⛔ Отключить" if u["active"] else "✅ Включить",
                                                    "callback_data": f"ad:ua:{tid}"}])
             return self.bot.edit(chat, mid, text, markup)
+        if cmd == "plan":
+            today = views.today_am()
+            months = [periods.add_months(today.replace(day=1), i) for i in (-1, 0, 1, 2)]
+            lines = ["🎯 <b>План продаж</b> (выручка без НДС, драмы)", ""]
+            for m_ in months:
+                p_ = views.plan_of(m_)
+                lines.append(f"{fmt.MONTHS[m_.month - 1].capitalize()} {m_.year}: " + (f"<b>{fmt.mln(p_)}</b>" if p_ else "не задан"))
+            lines += ["", "Напишите месяц и сумму, например:\n<code>12.2026 45 млн</code> или <code>01.2027 52000000</code>",
+                      "Удалить план: <code>12.2026 0</code>",
+                      "Если плана нет, в сводке он просто не показывается."]
+            self.wait[uid] = ("plan",)
+            return self.bot.send(chat, "\n".join(lines))
+        if cmd == "sig":
+            from . import signals
+            c_ = signals.settings()
+            text = ("🔔 <b>Сигналы в течение дня</b> — проверка каждый час с 11:20 до 21:20 по Еревану\n\n"
+                    f"📉 Продажи ниже обычного: если к часу дня выручка меньше <b>{c_['low_pct']:.0f}%</b> от обычной "
+                    f"для этого дня недели, проверяю с <b>{c_['from_hour']}:00</b>\n"
+                    f"🔥 Закончился хит: среди <b>{c_['hits']}</b> самых продаваемых артикулов\n"
+                    f"💵 Касса больше лимита: " + (f"<b>{fmt.money(c_['cash_limit'])}</b>" if c_["cash_limit"] else "лимит не задан — не проверяю")
+                    + f"\n🧾 Запас для списка на дозаказ: <b>{views.order_days()} дн.</b>\n\n"
+                    f"Получателей: {len(signals.recipients())} (раздел «Сигналы днём» в правах)")
+            return self.bot.edit(chat, mid, text, kb([
+                [("Порог продаж, %", "ad:sv:sig_low_pct"), ("С какого часа", "ad:sv:sig_from_hour")],
+                [("Лимит кассы", "ad:sv:sig_cash_limit"), ("Сколько хитов", "ad:sv:sig_hits")],
+                [("Запас для дозаказа", "ad:sv:order_days")], [("← Назад", "ad:menu")]]))
+        if cmd == "sv":
+            hint = {"sig_low_pct": "порог в процентах, например <code>70</code>",
+                    "sig_from_hour": "час по Еревану, например <code>15</code>",
+                    "sig_cash_limit": "лимит кассы в драмах, например <code>3 млн</code> (<code>0</code> — не проверять)",
+                    "sig_hits": "сколько самых продаваемых артикулов следить, например <code>30</code>",
+                    "order_days": "на сколько дней считать запас, например <code>30</code>"}[arg]
+            self.wait[uid] = ("setting", arg)
+            return self.bot.send(chat, f"Напишите {hint}.")
         if cmd == "pack":
             self.wait[uid] = ("pack",)
             return self.bot.send(chat, "🛍 Упаковку (пакеты и т.п.) показываю отдельно и не считаю в штуках товара.\n"
@@ -530,13 +598,25 @@ class App:
                                  + (f"\nНе доставлено: {', '.join(res['failed'])}" if res["failed"] else ""))
 
 
+def _amount(text: str) -> float | None:
+    """«45 млн», «45,5 млн», «800 тыс», «52 000 000» → число."""
+    t = text.lower().replace(" ", "").replace("\u00a0", "").replace(",", ".")
+    mult = 1e6 if "млн" in t else 1e3 if "тыс" in t else 1
+    num = re.sub(r"[^0-9.]", "", t)
+    try:
+        return float(num) * mult
+    except ValueError:
+        return None
+
+
 def _describe(payload: str) -> str:
     kind, a, b = (payload.split(":", 2) + ["", ""])[:3]
     if kind == "a":
         title = f"Бренды и категории · {dict(DIM_BTN).get(a, a)}"
         code = b
     else:
-        title, code = ({"trend": "Динамика продаж", "stockd": "Остатки на дату"}.get(a) or sec.TITLE.get(a, a)), b
+        title, code = ({"trend": "Динамика продаж", "stockd": "Остатки на дату", "week": "Итоги недели",
+                        "month": "Итоги месяца", "order": "Список на дозаказ"}.get(a) or sec.TITLE.get(a, a)), b
     if code in TITLE_PERIOD:
         title += f" · {TITLE_PERIOD[code]}"
     elif code.startswith("c") and len(code) == 18:
