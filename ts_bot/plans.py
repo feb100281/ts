@@ -122,11 +122,12 @@ def load_file(co: str, data: bytes) -> list[tuple[date, float, float | None]]:
     wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True, read_only=True)
     ws = next((w for w in wb.worksheets if "ереван" in w.title.lower()), wb.worksheets[0])
     rows = list(ws.iter_rows(values_only=True))
-    hdr_i = next((i for i, r in enumerate(rows[:15]) if any(isinstance(v, str) and "диапазон" in v.lower() for v in r)), None)
+    hdr_i = next((i for i, r in enumerate(rows[:15])
+                  if any(isinstance(v, str) and v.strip().lower() == "диапазон" for v in r)), None)
     if hdr_i is None:
         raise ValueError("не нашла строку заголовков с колонкой «Диапазон»")
     hdr = [str(v or "").strip().lower() for v in rows[hdr_i]]
-    c_rng = next(i for i, h in enumerate(hdr) if "диапазон" in h)
+    c_rng = hdr.index("диапазон")
     c_rev = next((i for i, h in enumerate(hdr) if i > c_rng and "без ндс" in h), None)
     c_gm = next((i for i, h in enumerate(hdr) if i > c_rng and "%" in h and "gm" in h), None)
     if c_rev is None:
@@ -147,4 +148,39 @@ def load_file(co: str, data: bytes) -> list[tuple[date, float, float | None]]:
         out.append((monday(d), float(rev), float(gm) * 100 if gm is not None and gm <= 1 else gm))
     for mon, rev, gm in out:
         set_week(co, mon, rev, gm)
+    return out
+
+
+MONTHS_RU = ["январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь",
+             "ноябрь", "декабрь"]
+
+
+def load_months(co: str, data: bytes) -> list[tuple[date, float]]:
+    """Лист «План по месяцам» нашего шаблона: месяц и «План без НДС»; пустые строки пропускаются."""
+    import openpyxl
+    wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True, read_only=True)
+    ws = next((w for w in wb.worksheets if "месяц" in w.title.lower()), None)
+    if ws is None:
+        return []
+    rows = list(ws.iter_rows(values_only=True))
+    hdr_i = next((i for i, r in enumerate(rows[:15])
+                  if any(isinstance(v, str) and v.strip().lower() == "месяц" for v in r)), None)
+    if hdr_i is None:
+        return []
+    hdr = [str(v or "").strip().lower() for v in rows[hdr_i]]
+    c_m = hdr.index("месяц")
+    c_p = next((i for i, h in enumerate(hdr) if "план" in h), None)
+    if c_p is None:
+        return []
+    out = []
+    for r in rows[hdr_i + 1:]:
+        lab, val = r[c_m] if c_m < len(r) else None, r[c_p] if c_p < len(r) else None
+        if not isinstance(lab, str) or not isinstance(val, (int, float)) or val <= 0:
+            continue
+        mm = re.match(r"\s*([а-яё]+)\s+(\d{4})", lab.lower())
+        if not mm or mm.group(1) not in MONTHS_RU:
+            continue
+        m0 = date(int(mm.group(2)), MONTHS_RU.index(mm.group(1)) + 1, 1)
+        set_month(co, m0, float(val))
+        out.append((m0, float(val)))
     return out

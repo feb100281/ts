@@ -108,26 +108,31 @@ class App:
         self.wait.pop(uid, None)
         with Busy(self.bot, chat):
             try:
-                rows = plans.load_file(plans.DEFAULT, self.bot.download(doc["file_id"]))
+                data = self.bot.download(doc["file_id"])
+                rows = plans.load_file(plans.DEFAULT, data)
+                mrows = plans.load_months(plans.DEFAULT, data)
             except Exception as exc:  # noqa: BLE001
                 return self.bot.send(chat, f"⚠️ Не получилось прочитать план: {esc(str(exc))}\n"
                                            "Возьмите шаблон: «🎯 План продаж» → «📥 Скачать планы / шаблон».")
-        if not rows:
-            return self.bot.send(chat, "В файле не нашлось недель с планом (колонка «Продажи без НДС» пустая).")
-        store.log(uid, f"загрузила недельный план: {len(rows)} недель")
-        first, last = min(r[0] for r in rows), max(r[0] for r in rows)
-        months = {}
-        for mon, rev, _ in rows:
-            for i in range(7):
-                d = mon + timedelta(days=i)
-                months[d.replace(day=1)] = months.get(d.replace(day=1), 0) + rev / 7
-        lines = [f"✅ План загружен: {len(rows)} недель, {first:%d.%m.%Y} – {last + timedelta(days=6):%d.%m.%Y}", "",
-                 "По месяцам (из недель):"]
+        if not rows and not mrows:
+            return self.bot.send(chat, "В файле не нашлось плана: колонки «Продажи без НДС» (недели) и "
+                                       "«План без НДС» (месяцы) пустые.")
+        store.log(uid, f"загрузила план: {len(rows)} недель, {len(mrows)} месяцев")
+        lines = []
+        if rows:
+            first, last = min(r[0] for r in rows), max(r[0] for r in rows)
+            lines.append(f"✅ Недельный план: {len(rows)} недель, {first:%d.%m.%Y} – {last + timedelta(days=6):%d.%m.%Y}")
+        if mrows:
+            lines.append("✅ План на месяц задан: " + ", ".join(
+                f"{fmt.MONTHS[m_.month - 1]} {m_.year} — {fmt.mln(v)}" for m_, v in mrows))
+        lines += ["", "Итог по месяцам, как его увидит сводка:"]
         today = views.today_am().replace(day=1)
-        for m_, v in sorted(months.items()):
-            if periods.add_months(today, -1) <= m_ <= periods.add_months(today, 4):
-                lines.append(f"• {fmt.MONTHS[m_.month - 1]} {m_.year}: {fmt.mln(v)}")
-        lines.append("\nЕсли на какой-то месяц план задан отдельно, в сводке будет он.")
+        for i in range(-1, 5):
+            m_ = periods.add_months(today, i)
+            v, src = plans.month(plans.DEFAULT, m_)
+            if v:
+                lines.append(f"• {fmt.MONTHS[m_.month - 1]} {m_.year}: {fmt.mln(v)} "
+                             f"<i>({'задан на месяц' if src == 'месяц' else 'из недель'})</i>")
         self.bot.send(chat, "\n".join(lines), kb([[("🎯 Планы", "ad:plan")]]))
 
     def start(self, frm, chat, code: str) -> None:
