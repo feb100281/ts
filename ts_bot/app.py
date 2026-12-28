@@ -182,7 +182,7 @@ class App:
             return r, kb(rows), key
         key = a
         if not store.can(uid, {"trend": "sales", "stockd": "stock", "week": "summary", "month": "summary",
-                               "order": "stock"}.get(key, key)):
+                               "order": "stock", "nocost": "stock"}.get(key, key)):
             raise PermissionError
         if key == "summary":
             day = None
@@ -210,6 +210,9 @@ class App:
             return r, kb([[("☀️ Сводка", "v:summary:-"), ("🗓 Неделя" if key == "month" else "📆 Месяц",
                                                          "v:month:-" if key == "week" else "v:week:-")],
                           self.tools(payload, r, None, cur=True)]), "summary"
+        if key == "nocost":
+            r = views.no_cost(cur)
+            return r, kb([[("📦 Остатки", "v:stock:-")] + self.tools(payload, r, None)]), "stock"
         if key == "order":
             r = views.order_list(cur)
             return r, kb([[("📦 Остатки", "v:stock:-")] + self.tools(payload, r, None, cur=True)]), "stock"
@@ -225,7 +228,7 @@ class App:
             r = views.stock(cur)
             y = views.today_am() - timedelta(days=1)
             pm = y.replace(day=1) - timedelta(days=1)
-            rows = [[("🧾 Список на дозаказ", "v:order:-")],
+            rows = [[("🧾 Список на дозаказ", "v:order:-"), ("❓ Без себестоимости", "v:nocost:-")],
                     [("📅 На конец вчера", f"v:stockd:{y:%Y%m%d}"), (f"На {pm:%d.%m}", f"v:stockd:{pm:%Y%m%d}"),
                      ("Другая дата", "w:stock")], self.tools(payload, r, None, cur=True)]
             return r, kb(rows), key
@@ -618,7 +621,8 @@ def _describe(payload: str) -> str:
         code = b
     else:
         title, code = ({"trend": "Динамика продаж", "stockd": "Остатки на дату", "week": "Итоги недели",
-                        "month": "Итоги месяца", "order": "Список на дозаказ"}.get(a) or sec.TITLE.get(a, a)), b
+                        "month": "Итоги месяца", "order": "Список на дозаказ",
+                        "nocost": "Без себестоимости"}.get(a) or sec.TITLE.get(a, a)), b
     if code in TITLE_PERIOD:
         title += f" · {TITLE_PERIOD[code]}"
     elif code.startswith("c") and len(code) == 18:

@@ -1175,3 +1175,47 @@ def monthly(cur: str = "AMD", month: date | None = None) -> Reply:
                  rows=_pnl_rows(g, "month")),
             _dim_sheet(w, "brand", name, cur), _dim_sheet(w, "tg", name, cur), _sellers_sheet(w, name, cur)]))
     return Reply("\n".join(L), [b_ for b_ in (card, chart, br) if b_], excel)
+
+
+# ── товары без себестоимости ───────────────────────────────────────────────
+
+NC_COLS = [("article", "Артикул", "text"), ("name", "Наименование", "text"), ("name_orig", "Наименование в 1С", "text"),
+           ("brand", "Бренд", "text"), ("tg", "TG", "text"), ("qty", "Продано, шт.", "qty"),
+           ("rev", "Выручка без НДС", "money"), ("last", "Последняя продажа", "date"), ("on_hand", "Остаток, шт.", "qty")]
+
+
+def no_cost(cur: str = "AMD") -> Reply:
+    """Артикулы без себестоимости («Цена1» в 1С): продавались за 90 дней или лежат в остатке."""
+    _, x, st, _ = frames(cur)
+    last = last_day(cur)
+    if last is None:
+        return Reply("Нет данных продаж.")
+    a = pd.Timestamp(last) - pd.Timedelta(days=89)
+    xx = _cut(x, a, last)
+    miss = xx[~xx["cost_known"]]
+    sold = miss.groupby("article").agg(name=("name", "first"), name_orig=("name_orig", "first"), brand=("brand", "first"),
+                                       tg=("tg", "first"), qty=("q", "sum"), rev=("rev", "sum"), last=("d", "max"))
+    stock_nc = st[st["cost_unit"].isna() & (st["on_hand"] > 0) & (~st["pack"])]
+    oh = stock_nc.groupby("article").agg(name=("name", "first"), name_orig=("name_orig", "first"),
+                                         brand=("brand", "first"), tg=("tg", "first"), on_hand=("on_hand", "sum"))
+    allx = sold.join(oh[["on_hand"]], how="outer")
+    for c_ in ("name", "name_orig", "brand", "tg"):
+        allx[c_] = allx[c_].fillna(oh[c_]) if c_ in oh else allx[c_]
+    allx = allx.reset_index().sort_values("rev", ascending=False, na_position="last")
+    share = miss["rev"].sum() / xx["rev"].sum() * 100 if xx["rev"].sum() else 0
+    L = ["❓ <b>Товары без себестоимости</b> (нет «Цена1» в 1С)",
+         f"За 90 дней продавалось: <b>{fmt.num(len(sold))}</b> артикулов на {fmt.mln(sold['rev'].sum(), cur)} — "
+         f"{share:.1f}% выручки".replace(".", ","),
+         f"Лежит в остатке без себестоимости: <b>{fmt.num(len(oh))}</b> артикулов, {fmt.num(oh['on_hand'].sum())} шт.",
+         "", "<i>По этим позициям себестоимость сейчас считается нулевой, поэтому маржа по ним завышена. "
+             "Список — в Excel: его можно отправить бухгалтерии, чтобы проставили «Цена1» в 1С.</i>"]
+    if len(sold):
+        rows = [[r.name or r.article, k(r.rev)] for r in sold.sort_values("rev", ascending=False).head(10).itertuples()]
+        L.insert(3, table([("топ по выручке", 22, "<"), (f"тыс{S[cur]}", 9, ">")], rows))
+
+    def excel():
+        return (f"Армения_без_себестоимости_{today_am():%Y-%m-%d}.xlsx", xl.book([
+            dict(name="Без себестоимости", title="Артикулы без себестоимости (Цена1)",
+                 subtitle=f"продажи за {a:%d.%m.%Y}–{last:%d.%m.%Y} и текущий остаток, {S[cur]}", cols=NC_COLS,
+                 rows=allx)]))
+    return Reply("\n".join(L), [], excel)
