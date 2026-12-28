@@ -283,6 +283,9 @@ def morning(cur: str = "AMD", with_finance: bool = True, day: date | None = None
     sl = ops.sellers(_cut(x, last, last))
     if not sl.empty:
         L.append("👤 " + ", ".join(f"{esc(r.seller)} {fmt.mln(r.rev, cur)}" for r in sl.head(3).itertuples()))
+    nc = _nocost_line(xs, last, cur)
+    if nc:
+        L.append(nc)
     low = _low_list(st, 3)
     goods = st[~st["pack"]]
     if not goods.empty:
@@ -310,6 +313,24 @@ def morning(cur: str = "AMD", with_finance: bool = True, day: date | None = None
     def excel():
         return f"Армения_сводка_{last:%Y-%m-%d}.xlsx", morning_xlsx(xs, st, last, cur, bal)
     return Reply("\n".join(L), [b for b in (card, chart) if b], excel)
+
+
+def _nocost_line(xs, last, cur) -> str:
+    """«❓ Без себестоимости: вчера 3 арт. на 45 тыс ֏ (4% выручки), за месяц 2,1%» — если такие продажи были."""
+    day = xs[xs["d"] == last]
+    mon = xs[xs["d"] >= last.replace(day=1)]
+    dm, mm = day[~day["cost_known"]], mon[~mon["cost_known"]]
+    if mm.empty or not mon["rev"].sum():
+        return ""
+    m_share = mm["rev"].sum() / mon["rev"].sum() * 100
+    if m_share < 0.1 and dm.empty:
+        return ""
+    parts = []
+    if not dm.empty and day["rev"].sum():
+        parts.append(f"за день {dm['article'].nunique()} арт. на {fmt.mln(dm['rev'].sum(), cur)} "
+                     f"({fmt.num(dm['rev'].sum() / day['rev'].sum() * 100, 1)}% выручки)")
+    parts.append(f"за месяц {fmt.num(m_share, 1)}% выручки")
+    return "❓ Продано без себестоимости: " + ", ".join(parts) + " — маржа по ним завышена"
 
 
 def _forecast_tile(forecast, pm_full, last, cur, tone) -> dict:
