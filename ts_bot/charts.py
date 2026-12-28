@@ -160,6 +160,24 @@ def compare(labels, cur_vals, prev_vals, names, title: str, sub: str = "") -> by
     return _png(fig, title, sub, legend_ax=ax)
 
 
+def burnup(days, fact_cum, plan_cum, title: str, sub: str = "") -> bytes:
+    """Месяц нарастающим итогом: факт и план по дням."""
+    fig, ax = _fig(9, 4.2)
+    x = list(range(1, len(plan_cum) + 1))
+    ax.plot(x, list(plan_cum), color=C["navy"], lw=2, ls="--", label="план", zorder=3)
+    xf = x[:len(fact_cum)]
+    ax.plot(xf, list(fact_cum), color=C["accent"], lw=2.6, label="факт", zorder=4)
+    ax.fill_between(xf, list(fact_cum), color=C["soft"], alpha=0.5, zorder=2)
+    if fact_cum:
+        ax.annotate(short(fact_cum[-1]), (xf[-1], fact_cum[-1]), xytext=(6, -2), textcoords="offset points",
+                    fontsize=9, fontweight="bold", color=C["dark"])
+    ax.annotate(short(plan_cum[-1]), (x[-1], plan_cum[-1]), xytext=(-4, 6), textcoords="offset points",
+                fontsize=9, color=C["navy"], ha="right")
+    ax.set_xticks([d for d in x if d == 1 or d % 5 == 0])
+    ax.set_xlim(0.5, len(x) + 0.5)
+    return _png(fig, title, sub, legend_ax=ax)
+
+
 def bars(labels, values, title: str, sub: str = "", highlight_last: bool = True, fmt=short) -> bytes:
     fig, ax = _fig()
     vals = list(values)
@@ -257,7 +275,9 @@ def card(title: str, sub: str, tiles: list[dict], cols: int = 3) -> bytes:
     th = 1.15 / h
     top0 = 1 - 1.0 / h
     tone_col = {"up": C["accent"], "down": C["ret"], "flat": C["muted"]}
+    nod = lambda v: str(v or "").replace(" ֏", "").replace("֏", "")  # noqa: E731  (в шрифте нет знака драма)
     for i, t in enumerate(tiles):
+        t = {**t, "label": nod(t.get("label")), "value": nod(t.get("value")), "note": nod(t.get("note"))}
         r, c = divmod(i, cols)
         x0 = pad_x + c * (tw + gap)
         y0 = top0 - (r + 1) * th - r * (0.17 / h)

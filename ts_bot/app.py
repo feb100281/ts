@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import re
 import traceback
 from datetime import date, datetime, timedelta
 
@@ -79,6 +78,8 @@ class App:
             return
         uid = frm["id"]
         text = (m.get("text") or "").strip()
+        if m.get("document") and store.is_admin(uid):
+            return self.on_document(uid, chat, m["document"])
         if text.startswith("/start"):
             return self.start(frm, chat, text[6:].strip())
         if not store.allowed(uid):
@@ -98,6 +99,36 @@ class App:
         if w:
             return self.on_wait(uid, chat, w, text)
         self.bot.send(chat, "Выберите раздел в меню внизу 👇", self.menu(uid))
+
+    def on_document(self, uid, chat, doc) -> None:
+        from . import plans
+        name = (doc.get("file_name") or "").lower()
+        if not name.endswith((".xlsx", ".xlsm")):
+            return self.bot.send(chat, "Я понимаю только Excel-файлы с планами (.xlsx).")
+        self.wait.pop(uid, None)
+        with Busy(self.bot, chat):
+            try:
+                rows = plans.load_file(plans.DEFAULT, self.bot.download(doc["file_id"]))
+            except Exception as exc:  # noqa: BLE001
+                return self.bot.send(chat, f"⚠️ Не получилось прочитать план: {esc(str(exc))}\n"
+                                           "Возьмите шаблон: «🎯 План продаж» → «📥 Скачать планы / шаблон».")
+        if not rows:
+            return self.bot.send(chat, "В файле не нашлось недель с планом (колонка «Продажи без НДС» пустая).")
+        store.log(uid, f"загрузила недельный план: {len(rows)} недель")
+        first, last = min(r[0] for r in rows), max(r[0] for r in rows)
+        months = {}
+        for mon, rev, _ in rows:
+            for i in range(7):
+                d = mon + timedelta(days=i)
+                months[d.replace(day=1)] = months.get(d.replace(day=1), 0) + rev / 7
+        lines = [f"✅ План загружен: {len(rows)} недель, {first:%d.%m.%Y} – {last + timedelta(days=6):%d.%m.%Y}", "",
+                 "По месяцам (из недель):"]
+        today = views.today_am().replace(day=1)
+        for m_, v in sorted(months.items()):
+            if periods.add_months(today, -1) <= m_ <= periods.add_months(today, 4):
+                lines.append(f"• {fmt.MONTHS[m_.month - 1]} {m_.year}: {fmt.mln(v)}")
+        lines.append("\nЕсли на какой-то месяц план задан отдельно, в сводке будет он.")
+        self.bot.send(chat, "\n".join(lines), kb([[("🎯 Планы", "ad:plan")]]))
 
     def start(self, frm, chat, code: str) -> None:
         uid = frm["id"]
@@ -182,7 +213,7 @@ class App:
             return r, kb(rows), key
         key = a
         if not store.can(uid, {"trend": "sales", "stockd": "stock", "week": "summary", "month": "summary",
-                               "order": "stock", "nocost": "sales"}.get(key, key)):
+                               "order": "stock", "nocost": "sales", "plan": "summary"}.get(key, key)):
             raise PermissionError
         if key == "summary":
             day = None
@@ -203,6 +234,8 @@ class App:
                 rows.append(btn)
             rows.append([("📅 Другой день", "w:summary"), ("🗓 Итоги недели", "v:week:-"),
                          ("📆 Итоги месяца", "v:month:-")])
+            if views.plan_of(views.today_am().replace(day=1)) or views.plan_of((full or views.today_am()).replace(day=1)):
+                rows.append([("🎯 Выполнение плана", "v:plan:-")])
             rows.append(self.tools(payload, r, None, cur=True))
             return r, kb(rows), key
         if key in ("week", "month"):
@@ -210,6 +243,9 @@ class App:
             return r, kb([[("☀️ Сводка", "v:summary:-"), ("🗓 Неделя" if key == "month" else "📆 Месяц",
                                                          "v:month:-" if key == "week" else "v:week:-")],
                           self.tools(payload, r, None, cur=True)]), "summary"
+        if key == "plan":
+            r = views.plan_view()
+            return r, kb([[("☀️ Сводка", "v:summary:-")] + self.tools(payload, r, None)]), "summary"
         if key == "nocost":
             r = views.no_cost(cur)
             return r, kb([[("📊 Продажи", "v:sales:m"), ("📦 Остатки", "v:stock:-")] + self.tools(payload, r, None)]), "sales"
@@ -365,17 +401,22 @@ class App:
                 return self.bot.send(chat, "Не понял дату. Пример: <code>30.11.2026</code>.")
             return self.show(uid, chat, f"v:stockd:{rng[1]:%Y%m%d}")
         if w[0] == "plan" and store.is_admin(uid):
-            m_ = re.match(r"\s*(\d{1,2})[./](\d{4})\s+(.+)", text)
-            amt = _amount(m_.group(3)) if m_ else None
-            if not m_ or amt is None or not 1 <= int(m_.group(1)) <= 12:
+            from . import plans
+            p_ = plans.parse_line(text, views.today_am())
+            if not p_:
                 self.wait[uid] = w
-                return self.bot.send(chat, "Не понял. Пример: <code>12.2026 45 млн</code>")
-            key_ = f"plan:{int(m_.group(2))}-{int(m_.group(1)):02d}"
-            store.kv_set(key_, "" if amt == 0 else str(amt))
-            store.log(uid, f"план {m_.group(1)}.{m_.group(2)}: {fmt.mln(amt) if amt else 'удалён'}")
-            return self.bot.send(chat, f"✅ План на {int(m_.group(1)):02d}.{m_.group(2)}: "
-                                       + (f"<b>{fmt.mln(amt)}</b>" if amt else "удалён"),
-                                 kb([[("🎯 Планы", "ad:plan"), ("⚙️ Администрирование", "ad:menu")]]))
+                return self.bot.send(chat, "Не понял. Месяц: <code>01.2027 25 млн</code>, неделя: <code>04.01.2027 5,9 млн</code>")
+            kind_, d_, amt = p_
+            if kind_ == "month":
+                plans.set_month(plans.DEFAULT, d_, amt)
+                what = f"месяц {d_:%m.%Y}"
+            else:
+                plans.set_week(plans.DEFAULT, d_, amt)
+                what = f"неделя {d_:%d.%m}–{d_ + timedelta(days=6):%d.%m.%Y}"
+            store.log(uid, f"план: {what} — {fmt.mln(amt) if amt else 'удалён'}")
+            self.wait[uid] = w
+            return self.bot.send(chat, f"✅ План, {what}: " + (f"<b>{fmt.mln(amt)}</b>" if amt else "удалён")
+                                 + "\nМожно написать следующий.", kb([[("🎯 Планы", "ad:plan"), ("⚙️ Администрирование", "ad:menu")]]))
         if w[0] == "setting" and store.is_admin(uid):
             amt = _amount(text)
             if amt is None:
@@ -536,17 +577,33 @@ class App:
                                                    "callback_data": f"ad:ua:{tid}"}])
             return self.bot.edit(chat, mid, text, markup)
         if cmd == "plan":
+            from . import plans
+            co = plans.DEFAULT
             today = views.today_am()
-            months = [periods.add_months(today.replace(day=1), i) for i in (-1, 0, 1, 2)]
-            lines = ["🎯 <b>План продаж</b> (выручка без НДС, драмы)", ""]
-            for m_ in months:
-                p_ = views.plan_of(m_)
-                lines.append(f"{fmt.MONTHS[m_.month - 1].capitalize()} {m_.year}: " + (f"<b>{fmt.mln(p_)}</b>" if p_ else "не задан"))
-            lines += ["", "Напишите месяц и сумму, например:\n<code>12.2026 45 млн</code> или <code>01.2027 52000000</code>",
-                      "Удалить план: <code>12.2026 0</code>",
-                      "Если плана нет, в сводке он просто не показывается."]
+            lines = [f"🎯 <b>План продаж · {plans.COMPANIES[co]}</b> (выручка без НДС, драмы)", ""]
+            for i in (-1, 0, 1, 2):
+                m_ = periods.add_months(today.replace(day=1), i)
+                p_, src = plans.month(co, m_)
+                lines.append(f"{fmt.MONTHS[m_.month - 1].capitalize()} {m_.year}: "
+                             + (f"<b>{fmt.mln(p_)}</b> <i>({'задан на месяц' if src == 'месяц' else 'из недель'})</i>" if p_ else "не задан"))
+            wk = plans.week(co, today)
+            mon = plans.monday(today)
+            lines.append(f"Эта неделя {mon:%d.%m}–{mon + timedelta(days=6):%d.%m}: " + (f"<b>{fmt.mln(wk)}</b>" if wk else "не задана"))
+            lines += ["", "<b>Как задать план</b>",
+                      "• прислать Excel с недельным планом — свой шаблон или их файл «Розница по неделям»;",
+                      "• или написать сообщением: месяц — <code>01.2027 25,1 млн</code>, "
+                      "неделя (любой её день) — <code>04.01.2027 5,9 млн</code>;",
+                      "• удалить: <code>01.2027 0</code>.", "",
+                      "Если план месяца не задан отдельно, он считается из недель. Если плана нет — в сводке его не видно."]
             self.wait[uid] = ("plan",)
-            return self.bot.send(chat, "\n".join(lines))
+            return self.bot.send(chat, "\n".join(lines), kb([[("📥 Скачать планы / шаблон", "ad:planx")],
+                                                              [("⚙️ Администрирование", "ad:menu")]]))
+        if cmd == "planx":
+            with Busy(self.bot, chat, "upload_document"):
+                name, data = views.plans_xlsx()
+            self.bot.document(chat, name, data, caption="Планы и факт по неделям и месяцам. Этот же файл — шаблон: "
+                                                       "заполните «Продажи без НДС» и «% GM» и пришлите его боту.")
+            return
         if cmd == "sig":
             from . import signals
             c_ = signals.settings()
@@ -605,14 +662,8 @@ class App:
 
 
 def _amount(text: str) -> float | None:
-    """«45 млн», «45,5 млн», «800 тыс», «52 000 000» → число."""
-    t = text.lower().replace(" ", "").replace("\u00a0", "").replace(",", ".")
-    mult = 1e6 if "млн" in t else 1e3 if "тыс" in t else 1
-    num = re.sub(r"[^0-9.]", "", t)
-    try:
-        return float(num) * mult
-    except ValueError:
-        return None
+    from .plans import parse_amount
+    return parse_amount(text)
 
 
 def _describe(payload: str) -> str:
@@ -623,7 +674,7 @@ def _describe(payload: str) -> str:
     else:
         title, code = ({"trend": "Динамика продаж", "stockd": "Остатки на дату", "week": "Итоги недели",
                         "month": "Итоги месяца", "order": "Список на дозаказ",
-                        "nocost": "Без себестоимости"}.get(a) or sec.TITLE.get(a, a)), b
+                        "nocost": "Без себестоимости", "plan": "Выполнение плана"}.get(a) or sec.TITLE.get(a, a)), b
     if code in TITLE_PERIOD:
         title += f" · {TITLE_PERIOD[code]}"
     elif code.startswith("c") and len(code) == 18:

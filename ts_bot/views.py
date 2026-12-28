@@ -176,27 +176,37 @@ def pnl_chart(g: pd.DataFrame, gran: str, title: str, cur: str) -> bytes | None:
 # ── план продаж ────────────────────────────────────────────────────────────
 
 def plan_of(month: date) -> float | None:
-    from . import store
-    v = store.kv_get(f"plan:{month:%Y-%m}")
-    try:
-        return float(v) if v else None
-    except ValueError:
-        return None
+    from . import plans
+    return plans.month(plans.DEFAULT, month)[0]
 
 
 def plan_line(last: date, mtd_amd: float) -> str:
-    """«🎯 План 45 млн ֏: выполнено 64%, нужно 210 тыс в день» — или пусто, если плана нет."""
-    plan = plan_of(last.replace(day=1))
-    if not plan:
-        return ""
-    dim = calendar.monthrange(last.year, last.month)[1]
-    left_days = dim - last.day
-    done = mtd_amd / plan * 100
-    rest = plan - mtd_amd
-    if rest <= 0:
-        return f"🎯 План {fmt.mln(plan)} выполнен: {done:.0f}% 🎉"
-    need = f", нужно {fmt.mln(rest / left_days)} в день (осталось {left_days} дн.)" if left_days else ", месяц закончился"
-    return f"🎯 План {fmt.mln(plan)}: выполнено {done:.0f}%{need}"
+    """План месяца и недели одной-двумя строками; пусто, если планов нет."""
+    from . import plans
+    co = plans.DEFAULT
+    out = []
+    wk = plans.week(co, last)
+    if wk:
+        mon = plans.monday(last)
+        _, xa, _, _ = frames("AMD")
+        wfact = _cut(xa, mon, last)["rev"].sum()
+        exp = wk * ((last - mon).days + 1) / 7
+        out.append(f"🎯 Неделя {mon:%d.%m}–{mon + timedelta(days=6):%d.%m}: {fmt.mln(wfact)} из {fmt.mln(wk)} "
+                   f"({wfact / wk * 100:.0f}%), к этому дню по плану {fmt.mln(exp)} — {fmt.delta(fmt.ch(wfact, exp))}")
+    plan, src = plans.month(co, last.replace(day=1))
+    if plan:
+        dim = calendar.monthrange(last.year, last.month)[1]
+        left_days = dim - last.day
+        done = mtd_amd / plan * 100
+        rest = plan - mtd_amd
+        exp = plans.to_date(co, last)
+        vs = f", к плану на сегодня {fmt.delta(fmt.ch(mtd_amd, exp))}" if exp else ""
+        if rest <= 0:
+            out.append(f"🎯 План месяца {fmt.mln(plan)} выполнен: {done:.0f}% 🎉")
+        else:
+            need = f", нужно {fmt.mln(rest / left_days)} в день" if left_days else ""
+            out.append(f"🎯 Месяц: {done:.0f}% плана {fmt.mln(plan)}{vs}{need}")
+    return "\n".join(out)
 
 
 # ── сводка ─────────────────────────────────────────────────────────────────
@@ -1050,7 +1060,12 @@ def weekly(cur: str = "AMD") -> Reply:
     m = lambda v: fmt.mln(v, cur).replace(" ֏", "").replace(" ₽", "")  # noqa: E731
     dr, dc, da = fmt.ch(k_["rev"], kp["rev"]), fmt.ch(k_["checks"], kp["checks"]), fmt.ch(k_["avg_check"], kp["avg_check"])
     dm = (k_["margin"] - kp["margin"]) if k_.get("margin") is not None and kp.get("margin") is not None else None
-    tiles = [dict(label="Выручка за неделю", value=m(k_["rev"]), note=f"{fmt.delta(dr)} к прошлой неделе", tone=tone(dr)),
+    from . import plans as _pl
+    _wp = _pl.week(_pl.DEFAULT, a.date())
+    _ra = _cut(frames("AMD")[1], a, end)["rev"].sum()
+    tiles = [dict(label="Выручка за неделю", value=m(k_["rev"]),
+                  note=(f"{_ra / _wp * 100:.0f}% плана · {fmt.delta(dr)} к прошлой" if _wp else f"{fmt.delta(dr)} к прошлой неделе"),
+                  tone=tone((_ra / _wp * 100 - 100) if _wp else dr)),
              dict(label="Валовая прибыль", value=m(k_["profit"]), note=f"маржа {p0(k_['margin'])}" +
                   (f" ({fmt.pp(dm)})" if dm is not None else ""), tone=tone(dm)),
              dict(label="Чеков · средний чек", value=f"{fmt.num(k_['checks'])} · {m(k_['avg_check'])}",
@@ -1068,6 +1083,13 @@ def weekly(cur: str = "AMD") -> Reply:
                       shares=list(g["share"]), margins=list(g["margin"])) if len(g) else None
     L = [f"🗓 <b>Итоги недели {a:%d.%m}–{end:%d.%m}</b>",
          f"Выручка <b>{fmt.mln(k_['rev'], cur)}</b> {fmt.delta(dr)} к прошлой неделе"]
+    from . import plans
+    wp_plan = plans.week(plans.DEFAULT, a.date())
+    if wp_plan:
+        rev_amd = _cut(frames("AMD")[1], a, end)["rev"].sum()
+        gm_p = plans.week_gm(plans.DEFAULT, a.date())
+        L.append(f"🎯 План недели {fmt.mln(wp_plan)}: выполнено <b>{rev_amd / wp_plan * 100:.0f}%</b>"
+                 + (f", маржа {p0(k_['margin'])} при плане {gm_p:.0f}%" if gm_p else ""))
     best = cd.idxmax()
     L.append(f"Лучший день — {fmt.WD[best]} ({fmt.mln(cd.max(), cur)})")
     if len(g):
@@ -1251,3 +1273,119 @@ def no_cost(cur: str = "AMD") -> Reply:
                  subtitle=f"продажи за {a:%d.%m.%Y}–{last:%d.%m.%Y} и текущий остаток, {S[cur]}", cols=NC_COLS,
                  rows=allx)]))
     return Reply("\n".join(L), [], excel)
+
+
+# ── планы: файл со всеми планами (он же шаблон для заполнения) ─────────────
+
+def plans_xlsx(co: str = "am") -> tuple[str, bytes]:
+    from . import plans
+    _, x, _, _ = frames("AMD")
+    today = today_am()
+    start = plans.monday(periods.add_months(today.replace(day=1), -3))
+    weeks = []
+    for i in range(60):
+        mon = start + timedelta(days=7 * i)
+        end = mon + timedelta(days=6)
+        p_ = plans.week(co, mon)
+        fact = _cut(x, mon, end)["rev"].sum() if mon <= today else None
+        weeks.append({"no": f"{mon.isocalendar()[1]:02d} / {mon.isocalendar()[0]}",
+                      "rng": f"{mon:%d.%m.%Y} - {end:%d.%m.%Y}", "plan": p_, "gm": plans.week_gm(co, mon),
+                      "fact": fact if fact else None,
+                      "pct": (fact / p_ * 100) if fact and p_ else None})
+    months = []
+    for i in range(-3, 13):
+        m0 = periods.add_months(today.replace(day=1), i)
+        p_, src = plans.month(co, m0)
+        m1 = (pd.Timestamp(m0) + pd.offsets.MonthEnd(0)).date()
+        fact = _cut(x, m0, m1)["rev"].sum() if m0 <= today else None
+        months.append({"m": f"{fmt.MONTHS[m0.month - 1]} {m0.year}", "plan": p_,
+                       "src": {"месяц": "задан на месяц", "недели": "сумма недель"}.get(src, ""),
+                       "fact": fact if fact else None, "pct": (fact / p_ * 100) if fact and p_ else None})
+    name = plans.COMPANIES.get(co, co)
+    return (f"Планы_{name}_{today:%Y-%m-%d}.xlsx", xl.book([
+        dict(name="План по неделям", title=f"{name} · план продаж по неделям",
+             subtitle="заполните колонки «Продажи без НДС» и «% GM» и пришлите файл боту; диапазон не меняйте",
+             cols=[("no", "Неделя", "text"), ("rng", "Диапазон", "text"), ("plan", "Продажи без НДС, ֏", "money"),
+                   ("gm", "% GM", "pct"), ("fact", "Факт без НДС, ֏", "money"), ("pct", "Выполнение, %", "pct")],
+             rows=weeks, totals=False),
+        dict(name="План по месяцам", title=f"{name} · план продаж по месяцам",
+             subtitle="если план месяца не задан отдельно, он считается из недель (неделя на стыке делится по дням)",
+             cols=[("m", "Месяц", "text"), ("plan", "План без НДС, ֏", "money"), ("src", "Откуда план", "text"),
+                   ("fact", "Факт без НДС, ֏", "money"), ("pct", "Выполнение, %", "pct")], rows=months, totals=False),
+    ]))
+
+
+# ── выполнение плана ───────────────────────────────────────────────────────
+
+def plan_view() -> Reply:
+    from . import plans
+    co = plans.DEFAULT
+    _, x, _, _ = frames("AMD")
+    full = last_full_day("AMD")
+    if full is None:
+        return Reply("Нет данных продаж.")
+    m0 = full.replace(day=1)
+    plan_m, src = plans.month(co, m0)
+    mon = plans.monday(full)
+    wk = plans.week(co, full)
+    if not plan_m and not wk:
+        return Reply("🎯 Планы ещё не заданы. Администратор задаёт их в «⚙️ Администрирование» → «🎯 План продаж».")
+    dim = calendar.monthrange(full.year, full.month)[1]
+    mtd = _cut(x, m0, full)["rev"].sum()
+    exp = plans.to_date(co, full) or 0
+    tiles = []
+    if plan_m:
+        forecast = mtd / full.day * dim
+        need = (plan_m - mtd) / (dim - full.day) if dim > full.day and plan_m > mtd else None
+        tiles += [dict(label=f"Месяц: выполнено плана", value=f"{mtd / plan_m * 100:.0f}%",
+                       note=f"{fmt.mln(mtd)} из {fmt.mln(plan_m)}", tone="up" if exp and mtd >= exp else "down"),
+                  dict(label="К плану на сегодня", value=fmt.delta(fmt.ch(mtd, exp)) if exp else "—",
+                       note=f"по плану к {full:%d.%m}: {fmt.mln(exp)}" if exp else "",
+                       tone="up" if exp and mtd >= exp else "down", bar=charts.C["navy"]),
+                  dict(label="Нужно в день до конца месяца", value=fmt.mln(need).replace(" ֏", "") if need else "✓",
+                       note=f"прогноз {fmt.mln(forecast)}, {fmt.delta(fmt.ch(forecast, plan_m))} к плану",
+                       tone="up" if forecast >= plan_m else "down", bar=charts.C["margin"])]
+    if wk:
+        wf = _cut(x, mon, full)["rev"].sum()
+        wexp = wk * ((full - mon).days + 1) / 7
+        gm_p = plans.week_gm(co, full)
+        km = ops.kpis(_cut(x, mon, full))
+        tiles += [dict(label=f"Неделя {mon:%d.%m}–{mon + timedelta(days=6):%d.%m}", value=f"{wf / wk * 100:.0f}%",
+                       note=f"{fmt.mln(wf)} из {fmt.mln(wk)}", tone="up" if wf >= wexp else "down"),
+                  dict(label="Неделя к плану на сегодня", value=fmt.delta(fmt.ch(wf, wexp)), note=f"по плану {fmt.mln(wexp)}",
+                       tone="up" if wf >= wexp else "down", bar=charts.C["navy"]),
+                  dict(label="Маржа недели · план", value=f"{p0(km['margin'])} · {gm_p:.0f}%" if gm_p else p0(km["margin"]),
+                       tone=("up" if km.get("margin") and gm_p and km["margin"] >= gm_p else "down") if gm_p else None)]
+    card = charts.card("Выполнение плана · Армения", f"выручка без НДС, драм · данные по {fmt.dday(full)}", tiles)
+    pngs = [card]
+    if plan_m:
+        daily = _cut(x, m0, full).groupby("d")["rev"].sum()
+        fact_cum, acc = [], 0.0
+        for i in range(full.day):
+            acc += daily.get(pd.Timestamp(m0 + timedelta(days=i)), 0.0)
+            fact_cum.append(acc)
+        plan_cum = [plans.to_date(co, m0 + timedelta(days=i)) or 0 for i in range(dim)]
+        if not any(plan_cum):
+            plan_cum = [plan_m * (i + 1) / dim for i in range(dim)]
+        pngs.append(charts.burnup(range(dim), fact_cum, plan_cum, f"{fmt.MONTHS[m0.month - 1].capitalize()}: факт и план "
+                                  "нарастающим итогом", "драм без НДС"))
+    weeks = [mon - timedelta(days=7 * i) for i in range(7, -1, -1)]
+    rows, labs, fv, pv = [], [], [], []
+    for w0 in weeks:
+        p_ = plans.week(co, w0)
+        f_ = _cut(x, w0, min(w0 + timedelta(days=6), full))["rev"].sum()
+        labs.append(f"{w0:%d.%m}")
+        fv.append(f_)
+        pv.append(p_ or 0)
+        rows.append([f"{w0:%d.%m}", k(p_) if p_ else "—", k(f_), p0(f_ / p_ * 100) if p_ else "—"])
+    if any(pv):
+        pngs.append(charts.compare(labs, fv, pv, ["факт", "план"], "Недели: факт и план",
+                                   "драм без НДС · последняя неделя — по сегодняшний день"))
+    L = ["🎯 <b>Выполнение плана</b>", plan_line(full, mtd)]
+    if any(pv):
+        L.append(table([("неделя", 7, "<"), ("план", 7, ">"), ("факт", 7, ">"), ("вып.", 5, ">")], rows))
+        L.append("<i>суммы в тыс. ֏ без НДС</i>")
+
+    def excel():
+        return plans_xlsx(co)
+    return Reply("\n".join(t for t in L if t), pngs, excel)

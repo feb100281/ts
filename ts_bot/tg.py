@@ -114,6 +114,15 @@ class Bot:
                          reply_markup=markup, disable_notification=silent or None,
                          files={"photo": (filename, data, "image/png")})
 
+    def download(self, file_id: str) -> bytes:
+        info = self.call("getFile", file_id=file_id)
+        url = self.base.replace("/bot", "/file/bot", 1) + info["file_path"]
+        try:
+            resp = self.http.get(url, timeout=60)
+        except requests.RequestException:
+            raise TelegramUnreachable("getFile: файл не скачался") from None
+        return resp.content
+
     def album(self, chat, images: list[bytes], silent: bool = False):
         """Несколько картинок одним сообщением-альбомом."""
         if len(images) == 1:
