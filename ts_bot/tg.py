@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import requests
@@ -115,13 +116,20 @@ class Bot:
                          files={"photo": (filename, data, "image/png")})
 
     def download(self, file_id: str) -> bytes:
-        info = self.call("getFile", file_id=file_id)
-        url = self.base.replace("/bot", "/file/bot", 1) + info["file_path"]
-        try:
-            resp = self.http.get(url, timeout=60)
-        except requests.RequestException:
-            raise TelegramUnreachable("getFile: файл не скачался") from None
-        return resp.content
+        """Скачать файл, присланный боту; через прокси бывает медленно — три попытки."""
+        last = None
+        for attempt in range(3):
+            try:
+                info = self.call("getFile", timeout=90, file_id=file_id)
+                url = self.base.replace("/bot", "/file/bot", 1) + info["file_path"]
+                resp = self.http.get(url, timeout=180)
+                if resp.status_code == 200 and resp.content:
+                    return resp.content
+                last = TelegramError(f"файл не скачался (HTTP {resp.status_code})")
+            except (TelegramUnreachable, requests.RequestException) as exc:
+                last = exc
+            time.sleep(3 * (attempt + 1))
+        raise TelegramUnreachable(f"не удалось скачать файл из Telegram: {last}")
 
     def album(self, chat, images: list[bytes], silent: bool = False):
         """Несколько картинок одним сообщением-альбомом."""
