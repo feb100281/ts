@@ -1179,6 +1179,9 @@ def monthly(cur: str = "AMD", month: date | None = None) -> Reply:
 
 # ── товары без себестоимости ───────────────────────────────────────────────
 
+NC_SOLD = [("article", "Артикул", "text"), ("name", "Наименование", "text"), ("name_orig", "Наименование в 1С", "text"),
+           ("brand", "Бренд", "text"), ("tg", "TG", "text"), ("qty", "Продано, шт.", "qty"),
+           ("rev", "Выручка без НДС", "money"), ("last", "Последняя продажа", "date")]
 NC_COLS = [("article", "Артикул", "text"), ("name", "Наименование", "text"), ("name_orig", "Наименование в 1С", "text"),
            ("brand", "Бренд", "text"), ("tg", "TG", "text"), ("qty", "Продано, шт.", "qty"),
            ("rev", "Выручка без НДС", "money"), ("last", "Последняя продажа", "date"), ("on_hand", "Остаток, шт.", "qty")]
@@ -1214,8 +1217,16 @@ def no_cost(cur: str = "AMD") -> Reply:
         L.insert(3, table([("топ по выручке", 22, "<"), (f"тыс{S[cur]}", 9, ">")], rows))
 
     def excel():
+        lines = miss.assign(day=miss["d"])
         return (f"Армения_без_себестоимости_{today_am():%Y-%m-%d}.xlsx", xl.book([
-            dict(name="Без себестоимости", title="Артикулы без себестоимости (Цена1)",
+            dict(name="Продажи без себестоимости", title="Продажи без себестоимости (Цена1)",
+                 subtitle=f"по артикулам, {a:%d.%m.%Y}–{last:%d.%m.%Y}, {S[cur]}", cols=NC_SOLD,
+                 rows=sold.reset_index().sort_values("rev", ascending=False)),
+            dict(name="Чеки", title="Строки чеков без себестоимости", subtitle=f"{a:%d.%m.%Y}–{last:%d.%m.%Y}, {S[cur]}",
+                 cols=[("day", "Дата", "date"), ("doc_number", "Чек", "text"), ("store", "Магазин", "text"),
+                       ("article", "Артикул", "text"), ("name", "Наименование", "text"), ("q", "Кол-во", "qty"),
+                       ("rev", "Выручка без НДС", "money")], rows=lines.sort_values("d")),
+            dict(name="Все артикулы", title="Артикулы без себестоимости: продажи и остаток",
                  subtitle=f"продажи за {a:%d.%m.%Y}–{last:%d.%m.%Y} и текущий остаток, {S[cur]}", cols=NC_COLS,
                  rows=allx)]))
     return Reply("\n".join(L), [], excel)

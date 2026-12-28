@@ -182,7 +182,7 @@ class App:
             return r, kb(rows), key
         key = a
         if not store.can(uid, {"trend": "sales", "stockd": "stock", "week": "summary", "month": "summary",
-                               "order": "stock", "nocost": "stock"}.get(key, key)):
+                               "order": "stock", "nocost": "sales"}.get(key, key)):
             raise PermissionError
         if key == "summary":
             day = None
@@ -212,7 +212,7 @@ class App:
                           self.tools(payload, r, None, cur=True)]), "summary"
         if key == "nocost":
             r = views.no_cost(cur)
-            return r, kb([[("📦 Остатки", "v:stock:-")] + self.tools(payload, r, None)]), "stock"
+            return r, kb([[("📊 Продажи", "v:sales:m"), ("📦 Остатки", "v:stock:-")] + self.tools(payload, r, None)]), "sales"
         if key == "order":
             r = views.order_list(cur)
             return r, kb([[("📦 Остатки", "v:stock:-")] + self.tools(payload, r, None, cur=True)]), "stock"
@@ -264,6 +264,7 @@ class App:
         if key == "sales":
             rows.append([("📈 По дням", "v:trend:day"), ("📈 По неделям", "v:trend:week"),
                          ("📈 По месяцам", "v:trend:month")])
+            rows.append([("❓ Продажи без себестоимости", "v:nocost:-")])
         rows.append(self.tools(payload, r, f"v:{key}", cur=key != "moves"))
         return r, kb(rows), key
 
