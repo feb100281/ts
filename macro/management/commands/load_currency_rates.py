@@ -39,6 +39,16 @@ def fetch_cbr_rates_for_date(date: datetime.date) -> dict:
     result = {}
     root = ET.fromstring(resp.content)
 
+    # На будущую дату, курс на которую ЦБ ещё не установил, он отдаёт последний установленный
+    # курс со своей датой — такой ответ не сохраняем под запрошенной датой
+    try:
+        set_on = datetime.datetime.strptime(root.attrib.get("Date", ""), "%d.%m.%Y").date()
+    except ValueError:
+        set_on = None
+    today_msk = (datetime.datetime.utcnow() + datetime.timedelta(hours=3)).date()
+    if set_on and set_on < date and date > today_msk:
+        return {}
+
     for valute in root.findall("Valute"):
         char_code = valute.find("CharCode").text.strip()
         nominal_text = valute.find("Nominal").text.strip()
@@ -175,6 +185,11 @@ class Command(BaseCommand):
                 self.stdout.write(
                     self.style.ERROR(f"[{current_date}] Ошибка запроса к ЦБ: {e}")
                 )
+                current_date += datetime.timedelta(days=1)
+                continue
+
+            if not cbr_rates:
+                self.stdout.write(f"[{current_date}] ЦБ ещё не установил курс на эту дату — пропускаем.")
                 current_date += datetime.timedelta(days=1)
                 continue
 
